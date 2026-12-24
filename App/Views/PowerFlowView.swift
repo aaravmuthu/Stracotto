@@ -10,6 +10,7 @@ struct PowerFlowView: View {
     var plugEvents = 0
     var height: CGFloat = 170
 
+    @Environment(\.colorScheme) private var scheme
     @State private var selected: Node?
     @State private var selectedRect: CGRect = .zero
 
@@ -89,11 +90,11 @@ struct PowerFlowView: View {
                         .allowsHitTesting(false)
                     // Each branch into a chip-side consumer takes on its own colour as it arrives.
                     if stage == 1 {
-                        ForEach([(Node.soc, Theme.soc), (.gpu, Theme.gpu), (.display, Theme.displayAmber)], id: \.0) { node, color in
+                        ForEach([(Node.soc, Theme.soc), (.gpu, Theme.gpu), (.display, Theme.displayAmber), (.other, Theme.otherMint)], id: \.0) { node, color in
                             if let branch = stageLinks.first(where: { $0.to == node && $0.watts >= 0.01 }) {
                                 let a = layout.end(branch.id, source: true), b = layout.end(branch.id, source: false)
-                                LinearGradient(stops: [.init(color: .clear, location: 0.2), .init(color: color.opacity(0.35), location: 0.7),
-                                                       .init(color: color.opacity(0.6), location: 1)],
+                                LinearGradient(stops: [.init(color: .clear, location: 0.2), .init(color: color.opacity(0.45), location: 0.7),
+                                                       .init(color: color.opacity(0.72), location: 1)],
                                                startPoint: .leading, endPoint: .trailing)
                                     .clipShape(RibbonShape(top0: a.lowerBound, bottom0: a.upperBound, top1: b.lowerBound, bottom1: b.upperBound))
                                     .clipShape(shape)
@@ -140,8 +141,9 @@ struct PowerFlowView: View {
                             .monospacedDigit()
                             .contentTransition(.numericText(value: link.watts))
                             .fixedSize()
-                            .shadow(color: .black.opacity(0.7), radius: 2.5)
-                            .shadow(color: .black.opacity(0.5), radius: 1)
+                            .foregroundStyle(scheme == .dark ? Color.white : .black.opacity(0.78))
+                            .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0), radius: 2.5)
+                            .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0), radius: 1)
                             .position(x: ribbonX[link.from.column] + label.x, y: label.y)
                             .transition(.opacity)
                     }
@@ -190,16 +192,20 @@ struct PowerFlowView: View {
     }
 
     /// Colours for the wash: where energy comes from, and what it becomes at the Mac.
-    struct Palette: Equatable { let source: Color; let accent: Color }
+    struct Palette: Equatable {
+        let source: Color, accent: Color
+        /// Gold and blue average to grey, so charger power passes through mint on its way.
+        var middle: Color? = nil
+    }
 
     private var link0IsCharging: Bool { state == .charging }
 
     private var palette: Palette {
         switch state {
         case .charging: Palette(source: Theme.bolt.mix(with: Theme.charging, by: 0.3), accent: Theme.charging)
-        case .pluggedDraining: Palette(source: Theme.bolt, accent: Theme.flowBlue)
-        case .paused: Palette(source: Theme.bolt, accent: Theme.flowBlue)
-        case .onBattery: Palette(source: Theme.batteryWarm, accent: Theme.flowBlue)
+        case .pluggedDraining: Palette(source: Theme.bolt, accent: Theme.flowBlue, middle: Theme.otherMint)
+        case .paused: Palette(source: Theme.bolt, accent: Theme.flowBlue, middle: Theme.otherMint)
+        case .onBattery: Palette(source: Theme.batteryAqua, accent: Theme.flowBlue)
         }
     }
 
@@ -481,12 +487,13 @@ private struct StageGradient: View {
     /// reading arrived, which read as stutter.
     private let period: Double = 1.6
 
-    /// AlDente's static wash, as (colour, opacity, location).
+    /// The still wash, as (colour, opacity, location): the source colour turns into the Mac's, then hands over to each
+    /// consumer's own colour.
     private var base: [(Color, Double, Double)] {
         let s = palette.source, a = palette.accent
         return stage == 0
-            ? [(s, 0.10, 0), (s, 0.13, 0.45), (s, 0.10, 0.72), (a, 0.30, 0.9), (a, 0.55, 1)]
-            : [(a, 0.62, 0), (a, 0.55, 0.3), (a.mix(with: Theme.otherMint, by: 0.45), 0.40, 0.55), (a, 0.10, 0.72), (a, 0.0, 0.82)]
+            ? [(s, 0.50, 0), (palette.middle ?? s.mix(with: a, by: 0.5), 0.52, 0.5), (a, 0.72, 1)]
+            : [(a, 0.72, 0), (a, 0.60, 0.35), (a, 0.28, 0.7), (a, 0.08, 1)]
     }
 
     /// The static wash, plus one soft band of the accent colour riding along it. The band is a single offset

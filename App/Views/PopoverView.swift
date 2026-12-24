@@ -42,6 +42,28 @@ struct PopoverView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
                 .onAppear { appleIconShown = SystemBatteryIcon.isShown }
             }
+            HStack(alignment: .top) {
+                BatteryHero(snapshot: s, limit: charge.limit, toppingUp: charge.isToppingUp, waiting: charge.isTopUpWaiting)
+                Spacer(minLength: 8)
+                Button { showSettings() } label: {
+                    Image(systemName: "square.grid.2x2").font(.system(size: 15, weight: .medium)).frame(width: 32, height: 32).contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .liquidGlass(interactive: true, in: .circle)
+                .help("Open Dashboard")
+                .accessibilityLabel("Open Dashboard")
+            }
+            .padding(.leading, 5)
+            .padding(.bottom, 6)
+
+            BatteryBar(percent: s.percent, state: s.state, plugEvents: monitor.plugEvents, height: 28,
+                       limit: charge.limit,
+                       sailingFloor: sailing ? charge.limit - Int(sailingRange) : nil,
+                       toppingUp: charge.isToppingUp,
+                       showsPercent: false,
+                       allowedLimits: charge.allowedLimits,
+                       onLimitChange: { charge.limit = $0 })
+
             HStack(spacing: 8) {
                 // AlDente's Limit chip; on macOS 27 the hardware limit only takes 5% steps from 80, so it's a menu.
                 Menu {
@@ -53,8 +75,8 @@ struct PopoverView: View {
                     .pickerStyle(.inline)
                 } label: {
                     HStack(spacing: 4) {
-                        Text("Limit:").fontWeight(.bold)
-                        Text("\(charge.target)%").monospacedDigit().contentTransition(.numericText(value: Double(charge.target)))
+                        Text("Limit").foregroundStyle(.secondary)
+                        Text("\(charge.target)%").fontWeight(.semibold).monospacedDigit().contentTransition(.numericText(value: Double(charge.target)))
                     }
                     .padding(.horizontal, 14)
                     .frame(height: 30)
@@ -72,7 +94,7 @@ struct PopoverView: View {
                         Text(charge.isTopUpWaiting ? "Top Up on Plug-In" : charge.isToppingUp ? "Topping Up" : "Top Up")
                             .contentTransition(.interpolate)
                         Image(systemName: charge.isToppingUp ? "checkmark.circle.fill" : "plus.circle")
-                            .font(.system(size: 19, weight: .regular))
+                            .font(.system(size: 18, weight: .regular))
                             .contentTransition(.symbolEffect(.replace.magic(fallback: .downUp)))
                     }
                     .padding(.leading, 14)
@@ -82,49 +104,42 @@ struct PopoverView: View {
                 .buttonStyle(.plain)
                 .liquidGlass(tint: charge.isToppingUp ? Theme.charging.opacity(0.55) : nil, interactive: true, in: .capsule)
                 .help("Charge to 100% once, until you unplug. On battery, it waits for the next plug-in.")
-                Button { showSettings() } label: {
-                    Image(systemName: "square.grid.2x2").font(.system(size: 17)).frame(width: 30, height: 30)
-                }
-                .buttonStyle(.plain)
-                .liquidGlass(interactive: true, in: .circle)
-                .help("Open Dashboard")
             }
-            .font(.system(size: 14))
-            .padding(.bottom, 8)
-
-            BatteryBar(percent: s.percent, state: s.state, plugEvents: monitor.plugEvents,
-                       limit: charge.limit,
-                       sailingFloor: sailing ? charge.limit - Int(sailingRange) : nil,
-                       toppingUp: charge.isToppingUp,
-                       allowedLimits: charge.allowedLimits,
-                       onLimitChange: { charge.limit = $0 })
+            .font(.system(size: 13.5))
+            .padding(.top, 11)
 
             if showPowerFlow {
                 PowerFlowView(flow: s.flow, state: s.state, adapterWatts: s.adapterWatts, plugEvents: monitor.plugEvents, height: 181)
-                    .padding(.top, 20)
+                    .padding(.top, 14)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
-            if showPowerMode {
-                PowerModeWidget(lowPower: s.lowPowerMode)
-                    .padding(.top, 18)
+            if showPowerMode || (showEnergyApps && energy.heavyApps.isEmpty) {
+                // With nothing to list, "no heavy apps" is one small fact, so it shares the row.
+                HStack(spacing: 8) {
+                    if showPowerMode { PowerModeWidget(lowPower: s.lowPowerMode) }
+                    if showEnergyApps && energy.heavyApps.isEmpty { NoHeavyApps() }
+                }
+                    .padding(.top, 14)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
-            if showEnergyApps {
+            if showEnergyApps && !energy.heavyApps.isEmpty {
                 EnergyAppsList(apps: energy.heavyApps)
-                    .padding(.top, 18)
+                    .padding(.top, 14)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
             if showSpecs {
                 SpecsList(snapshot: s)
-                    .padding(.top, 18)
+                    .padding(.top, 14)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
         }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 11)
-        .frame(width: 388)
+        .padding(12)
+        .frame(width: 380)
         .foregroundStyle(Theme.text)
+        .background(alignment: .top) {
+            StateGlow(color: Theme.accent(for: s, toppingUp: charge.isToppingUp && !charge.isTopUpWaiting)).frame(height: 260)
+        }
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: charge.isToppingUp)
         .animation(Theme.spring, value: s.minutesRemaining == nil)
         .animation(Theme.spring, value: showPowerFlow)
@@ -148,20 +163,42 @@ struct PowerModeWidget: View {
                     .font(.system(size: 15))
                     .foregroundStyle(lowPower ? Theme.bolt : Theme.charging)
                     .contentTransition(.symbolEffect(.replace))
-                Text("Power Mode").font(.system(size: 13.5))
-                Spacer()
-                Text(lowPower ? "Low Power" : "Automatic")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .contentTransition(.interpolate)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Power Mode").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Text(lowPower ? "Low Power" : "Automatic")
+                        .font(.system(size: 13, weight: .semibold))
+                        .contentTransition(.interpolate)
+                }
+                Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 45)
-            .contentShape(.capsule)
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .contentShape(.rect(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
-        .liquidGlass(tint: lowPower ? Theme.bolt.opacity(0.25) : nil, interactive: true, in: .capsule)
+        .liquidGlass(tint: lowPower ? Theme.bolt.opacity(0.25) : nil, interactive: true, in: .rect(cornerRadius: 16, style: .continuous))
         .animation(.smooth(duration: 0.4), value: lowPower)
+    }
+}
+
+/// The quiet half of the row when no app stands out.
+struct NoHeavyApps: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.seal.fill").font(.system(size: 15)).foregroundStyle(Theme.charging)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Apps").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Text("All Quiet").font(.system(size: 13, weight: .semibold))
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 46)
+        .glassCard(radius: 16)
+        .accessibilityElement(children: .combine)
+        .help("No app is using significant energy")
     }
 }
 
@@ -170,17 +207,6 @@ struct EnergyAppsList: View {
     let apps: [EnergyMonitor.AppEnergy]
 
     var body: some View {
-        if apps.isEmpty {
-            Text("No Apps Using Significant Energy")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 45)
-                .liquidGlass(in: .capsule)
-        } else {
-            list
-        }
-    }
-
-    private var list: some View {
         let peak = max(apps.first?.watts ?? 1, EnergyMonitor.hot)
         return VStack(alignment: .leading, spacing: 8) {
             Label("Using Significant Energy", systemImage: "flame.fill")
@@ -226,99 +252,98 @@ struct EnergyAppsList: View {
     }
 }
 
-/// Current AlDente's specifications card: one glass panel of label/value rows in three groups.
+/// The battery's vital signs as gauges, then the live electrical numbers in two columns.
 struct SpecsList: View {
     let snapshot: BatterySnapshot
     @AppStorage(Prefs.showHardwarePercent) private var showHardwarePercent = false
 
     var body: some View {
         let s = snapshot
-        VStack(spacing: 0) {
-            row(Image(systemName: "stethoscope"), "Maximum Capacity:", "\(s.fullChargeCapacity) mAh", s.health.map { "\($0) %" })
-            row(Image(systemName: "clock.arrow.trianglehead.counterclockwise.rotate.90"), "Cycle Count:", "\(s.cycleCount)")
-            if showHardwarePercent { row(Image(systemName: "cpu"), "Hardware Percentage:", s.hardwarePercent.formatted(.number.precision(.fractionLength(1))) + " %") }
-            divider
-            row(Image(systemName: "flame"), "Battery Temperature:", s.temperature.map {
-                Measurement(value: $0, unit: UnitTemperature.celsius)
-                    .formatted(.measurement(width: .abbreviated, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(1))))
-            } ?? "--")
-            row(TimeStateIcon(state: s.state, size: 15), "Time Remaining:", s.minutesRemaining.map(Self.shortDuration) ?? "--")
-            divider
-            row(batteryLetter("i"), "Current:", s.amperage.formatted(.number.precision(.fractionLength(2))) + " A")
-            row(batteryLetter("u"), "Voltage:", s.voltage.formatted(.number.precision(.fractionLength(0))) + " V")
-            row(batteryLetter("p"), "Power:", (s.voltage * s.amperage).formatted(.number.precision(.fractionLength(2))) + " W")
-            row(Image(systemName: "laptopcomputer"), "System Load:", s.flow.systemLoad.formatted(.number.precision(.fractionLength(2))) + " W")
-        }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 12)
-        .liquidGlass(in: .rect(cornerRadius: 24, style: .continuous))
-    }
-
-    private var divider: some View {
-        Rectangle().fill(.primary.opacity(0.15)).frame(height: 0.75).padding(.horizontal, 2).padding(.vertical, 5)
-    }
-
-    /// The vertical battery + boxed letter AlDente uses for current, voltage and power.
-    private func batteryLetter(_ letter: String) -> some View {
-        HStack(spacing: 2) {
-            Image(systemName: "battery.100percent").rotationEffect(.degrees(-90)).font(.system(size: 11)).frame(width: 7)
-            Image(systemName: "\(letter).square").font(.system(size: 12))
-        }
-    }
-
-    private func row(_ icon: some View, _ title: String, _ value: String, _ extra: String? = nil) -> some View {
-        HStack(spacing: 10) {
-            icon.font(.system(size: 15)).frame(width: 26)
-            Text(title).font(.system(size: 13.5))
-            Spacer(minLength: 8)
-            Text(value).font(.system(size: 13.5, weight: .semibold)).monospacedDigit().contentTransition(.numericText())
-            if let extra {
-                Text(extra).font(.system(size: 13.5, weight: .semibold)).monospacedDigit().frame(width: 58, alignment: .trailing)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                RingTile(icon: "heart.fill", title: "Health", value: s.health.map { "\($0)%" } ?? "--", detail: "\(s.fullChargeCapacity) mAh",
+                         fraction: Double(s.health ?? 0) / 100, color: healthColor)
+                RingTile(icon: "thermometer.medium", title: "Temperature", value: s.temperature.map(Self.temperature) ?? "--", detail: warmth.text,
+                         fraction: ((s.temperature ?? 10) - 10) / 40, color: warmth.color)
+                RingTile(icon: "arrow.triangle.2.circlepath", title: "Cycles", value: "\(s.cycleCount)", detail: "of \(s.designCycleCount)",
+                         fraction: Double(s.cycleCount) / Double(max(s.designCycleCount, 1)), color: Theme.soc)
             }
+            Grid(horizontalSpacing: 22, verticalSpacing: 9) {
+                GridRow {
+                    reading("System Load", s.flow.systemLoad, "W")
+                    reading("Battery", s.voltage * s.amperage, "W")
+                }
+                GridRow {
+                    reading("Voltage", s.voltage, "V")
+                    reading("Current", s.amperage, "A")
+                }
+                GridRow {
+                    row("Charge Left", "\(s.remainingCapacity) mAh")
+                    if showHardwarePercent {
+                        reading("Hardware", s.hardwarePercent, "%", digits: 1)
+                    } else {
+                        row("When New", "\(s.designCapacity) mAh")
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .glassCard(radius: 18)
         }
-        .frame(height: 25)
+    }
+
+    private var healthColor: Color {
+        switch snapshot.health ?? 100 {
+        case 80...: Theme.charging
+        case 70..<80: Theme.draining
+        default: Theme.low
+        }
+    }
+
+    /// Lithium-ion is happiest at room temperature; sustained heat past 35 °C is what wears it.
+    private var warmth: (text: String, color: Color) {
+        switch snapshot.temperature {
+        case nil: ("no reading", Color.secondary)
+        case .some(..<10): ("cold", Theme.display)
+        case .some(..<35): ("comfortable", Theme.display)
+        case .some(..<40): ("warm", Theme.draining)
+        default: ("hot", Theme.low)
+        }
+    }
+
+    private func reading(_ title: String, _ value: Double, _ unit: String, digits: Int = 2) -> some View {
+        row(title, value.formatted(.number.precision(.fractionLength(digits))) + " " + unit)
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Text(value).font(.system(size: 12.5, weight: .semibold)).monospacedDigit().contentTransition(.numericText())
+        }
+        .lineLimit(1)
         .animation(.smooth(duration: 0.5), value: value)
+        .accessibilityElement(children: .combine)
     }
 
+    static func temperature(_ celsius: Double) -> String {
+        Measurement(value: celsius, unit: UnitTemperature.celsius)
+            .formatted(.measurement(width: .abbreviated, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(1))))
+    }
     static func shortDuration(_ minutes: Int) -> String { minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m" }
-}
-
-/// AlDente's older "Specifications" widget: the numbers people actually check.
-struct SpecsGrid: View {
-    let snapshot: BatterySnapshot
-    @AppStorage(Prefs.showHardwarePercent) private var showHardwarePercent = false
-
-    var body: some View {
-        let s = snapshot
-        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-            GridRow {
-                SpecCell(icon: "heart.fill", title: "Health", value: s.health.map { "\($0)%" } ?? "--", detail: s.condition)
-                SpecCell(icon: "arrow.triangle.2.circlepath", title: "Cycles", value: "\(s.cycleCount)", detail: "of \(s.designCycleCount)")
-            }
-            GridRow {
-                SpecCell(icon: "thermometer.medium", title: "Temperature", value: s.temperature.map { $0.formatted(.number.precision(.fractionLength(1))) + "°C" } ?? "--", detail: nil)
-                SpecCell(icon: "bolt.horizontal", title: "Power", value: s.voltage.formatted(.number.precision(.fractionLength(2))) + " V",
-                         detail: s.amperage.formatted(.number.precision(.fractionLength(2))) + " A")
-            }
-            GridRow {
-                SpecCell(icon: "battery.100percent", title: "Capacity", value: "\(s.fullChargeCapacity) mAh", detail: "design \(s.designCapacity)")
-                SpecCell(icon: "cpu", title: "Hardware", value: showHardwarePercent ? s.hardwarePercent.formatted(.number.precision(.fractionLength(1))) + "%" : "\(s.remainingCapacity) mAh",
-                         detail: showHardwarePercent ? "gauge reading" : "remaining")
-            }
-        }
-    }
 }
 
 struct SpecCell: View {
     let icon: String, title: String, value: String, detail: String?
+    var tint: Color = .secondary
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 14)).foregroundStyle(.secondary).frame(width: 18)
+            Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
+                .frame(width: 32, height: 32).background(tint.opacity(0.16), in: .circle)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
-                Text(value).font(.system(size: 14, weight: .semibold)).monospacedDigit().contentTransition(.numericText())
-                if let detail { Text(detail).font(.system(size: 10)).foregroundStyle(.tertiary) }
+                Text(value).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit().contentTransition(.numericText())
+                if let detail { Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).opacity(0.8) }
             }
             Spacer(minLength: 0)
         }

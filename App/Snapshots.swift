@@ -42,8 +42,11 @@ enum Snapshots {
 
     /// `Stracotto --preview <charging|paused|draining|battery>` opens the popover content in a real window with sample
     /// data. Liquid Glass only renders in a live window, so this is how the glass gets checked.
-    @MainActor static func preview(_ name: String) {
+    /// Add `-light` to any name for light mode.
+    @MainActor static func preview(_ requested: String) {
+        let name = requested.replacing("-light", with: "")
         DispatchQueue.main.async {
+            NSApp.appearance = NSAppearance(named: name == requested ? .darkAqua : .aqua)
             if name == "flame" {
                 // The menu bar item with the energy alert showing, for measuring its always-on animation.
                 let bar = MenuBarIcon()
@@ -60,10 +63,31 @@ enum Snapshots {
                 previewWindow = window
                 return
             }
+            // `--preview settings-history` etc.: the dashboard window on one page, with sample data.
+            if name.hasPrefix("settings-"), let page = SettingsView.Page.allCases.first(where: { "settings-" + $0.rawValue.lowercased().replacing(" ", with: "-") == name }) {
+                let window = settingsWindow(page)
+                window.center()
+                NSApp.setActivationPolicy(.regular)
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate()
+                previewWindow = window
+                return
+            }
+            if name.hasPrefix("welcome-"), let page = Int(name.dropFirst(8)) {
+                let window = NSWindow(contentViewController: NSHostingController(rootView: OnboardingView(initialPage: page, settled: true)
+                    .environment(BatteryMonitor(fixed: sampleStates().first { $0.0 == "paused" }!.1))
+                    .environment(ChargeController(previewLimit: 80))))
+                window.isReleasedWhenClosed = false
+                window.center()
+                NSApp.setActivationPolicy(.regular)
+                window.makeKeyAndOrderFront(nil)
+                previewWindow = window
+                return
+            }
             let samples = sampleStates()
             guard let snap = samples.first(where: { $0.0 == name })?.1 else { return }
             let view = PopoverView()
-                .padding(.vertical, 6)
+                .background(Theme.backdrop)
                 .environment(BatteryMonitor(fixed: snap))
                 .environment(EnergyMonitor(fixed: name == "draining" ? sampleApps : []))
                 .environment(ChargeController(previewLimit: 95))
@@ -94,8 +118,8 @@ enum Snapshots {
         return points
     }
 
-    /// Settings has AppKit controls, which ImageRenderer can't draw, so it's captured from an offscreen window.
-    @MainActor private static func renderSettings(_ page: SettingsView.Page, to url: URL) {
+    /// The dashboard with sample data; it never touches the Mac's real limit, schedule or history.
+    @MainActor private static func settingsWindow(_ page: SettingsView.Page) -> NSWindow {
         let charge = ChargeController(previewLimit: 80)
         let today = Calendar.current.startOfDay(for: Date())
         let health = (0..<120).map { HealthRecord(day: today.addingTimeInterval(Double($0 - 119) * 86400), health: 92 - $0 / 40, capacity: 3785, cycles: 300 + $0 / 3) }
@@ -106,17 +130,12 @@ enum Snapshots {
             .environment(Scheduler(charge: charge, tasks: Scheduler.templates.map(\.task)))
             .environment(HistoryStore(fixed: sampleHistory(), health: health))
             .environment(AlertCenter(live: false))
-            .background(Theme.backdrop)
-            .environment(\.colorScheme, .dark)
-        let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 780, height: 980), styleMask: [.titled], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.title = "Stracotto"
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: view)
-        window.contentView = host
-        RunLoop.main.run(until: Date().addingTimeInterval(1))
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-        host.cacheDisplay(in: host.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        return window
     }
 
     static let sampleApps = [
@@ -201,9 +220,6 @@ enum Snapshots {
             if let cg = renderer.cgImage {
                 try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("onboarding-\(page).png"))
             }
-        }
-        for page in [SettingsView.Page.dashboard, .history, .automations, .alerts] {
-            renderSettings(page, to: dir.appendingPathComponent("settings-\(page.rawValue.lowercased()).png"))
         }
         // Menu bar item on a dark and a light bar.
         let timerBattery = { var b = battery; b.percent = 42; b.minutesRemaining = 155; return b }()

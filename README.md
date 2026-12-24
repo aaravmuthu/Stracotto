@@ -27,8 +27,8 @@
 **Power Flow** draws your Mac's power as it moves: from the charger or battery, into the Mac, and out to the CPU, GPU,
 display and everything else. (The GPU and display branches are estimates: macOS only reports their power to root, so
 Stracotto derives them from GPU load and your backlight level.) Each branch carries its live wattage and the colour flows the way the energy does:
-warm at the source, blue through the Mac, lavender at the CPU, rose at the GPU, amber at the display, green and gold
-while charging.
+aqua as it leaves the battery, blue through the Mac, lavender at the CPU, rose at the GPU, amber at the display, gold
+into green while charging.
 Tap any node for the detail behind it: the apps working your CPU, your display's brightness, the charger's negotiated
 voltage, the battery's health.
 
@@ -46,7 +46,8 @@ then goes back to your limit when you unplug. Tap it on battery and it waits for
 <p align="center"><img src="docs/images/states.png" alt="Typical load, charger plus battery, low battery" width="100%"></p>
 
 The bar tells you what the battery is doing before you read a number: green while charging, blue while it rests at the
-limit, slate on battery, and solid red when it's low. Time remaining comes straight from the battery's gas gauge, and
+limit, silver on battery, orange when the charger can't keep up, and red when it's low. The charge and time left sit in
+large type above it. Time remaining comes straight from the battery's gas gauge, and
 while charging it counts down to *your limit*, not to 100 %, accounting for the slower top end of a charge.
 
 ## A battery icon that's alive
@@ -68,6 +69,8 @@ The first time you open Stracotto it walks you through the setup in five short p
 Nothing changes until you tap. Replay it any time from Settings → General.
 
 ## Remembers how you use it
+
+<p align="center"><img src="docs/images/history.png" alt="Battery history" width="100%"></p>
 
 **History** keeps a reading a minute for 30 days: charge, power and temperature, coloured by whether you were plugged in,
 with sleep shown as a gap. From that it works out how long a full charge really lasts you, how much you lose while
@@ -123,6 +126,9 @@ the `gh release create` command to publish it (it never publishes by itself).
 
 `xcodebuild test -project Stracotto.xcodeproj -scheme Stracotto -derivedDataPath build` runs the logic tests; they never
 launch the app or touch your charge limit.
+
+`swift tools/readme-images.swift <snapshot dir> docs/images [history window.png]` rebuilds this page's pictures from
+`--snapshot` output.
 
 `tools/make-dmg.sh` builds the drag-to-Applications disk image (`--notarized` drops the right-click hint from its
 background).

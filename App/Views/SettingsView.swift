@@ -44,6 +44,17 @@ struct SettingsView: View {
             case .general: "gearshape.fill"
             }
         }
+        var color: Color {
+            switch self {
+            case .dashboard: Theme.paused
+            case .history: Theme.charging
+            case .batteryCare: Color(.sRGB, red: 0.10, green: 0.66, blue: 0.62)
+            case .automations: Theme.draining
+            case .alerts: Theme.low
+            case .appearance: Color(.sRGB, red: 0.62, green: 0.42, blue: 0.95)
+            case .general: Color(.sRGB, red: 0.48, green: 0.50, blue: 0.54)
+            }
+        }
     }
 
     @State private var page: Page
@@ -54,7 +65,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(Page.allCases, selection: $page) { p in
-                Label(p.rawValue, systemImage: p.icon).tag(p)
+                Label {
+                    Text(p.rawValue).font(.system(size: 13, weight: .medium))
+                } icon: {
+                    // The colour tiles System Settings uses, so pages are found by colour as well as by name.
+                    Image(systemName: p.icon)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 23, height: 23)
+                        .background(p.color.gradient, in: .rect(cornerRadius: 6.5, style: .continuous))
+                }
+                .padding(.vertical, 3)
+                .tag(p)
             }
             .navigationSplitViewColumnWidth(210)
             .safeAreaInset(edge: .bottom) { SidebarFooter() }
@@ -85,7 +107,7 @@ struct SettingsView: View {
     }
 }
 
-/// Version + link, then the round Quit button and License, like AlDente's sidebar foot.
+/// Version and link, then Quit: a menu bar app has no Dock icon to quit from.
 private struct SidebarFooter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -94,23 +116,16 @@ private struct SidebarFooter: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Stracotto \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                     .font(.system(size: 12, weight: .semibold))
-                Text("github.com/aaravmuthu/Stracotto").font(.system(size: 11)).foregroundStyle(Theme.paused)
+                Link("View on GitHub", destination: URL(string: "https://github.com/aaravmuthu/Stracotto")!)
+                    .font(.system(size: 11)).foregroundStyle(Theme.paused)
             }
             }
-            HStack {
-                Button { NSApp.terminate(nil) } label: {
-                    Image(systemName: "power").font(.system(size: 15, weight: .semibold)).frame(width: 38, height: 34)
-                }
-                .buttonStyle(.plain)
-                .liquidGlass(interactive: true, in: .rect(cornerRadius: 12, style: .continuous))
-                .help("Quit Stracotto")
-                Spacer()
-                Text("License")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 84, height: 34)
-                    .liquidGlass(in: .rect(cornerRadius: 12, style: .continuous))
-                    .help("Stracotto is free — every Pro feature is included")
+            Button { NSApp.terminate(nil) } label: {
+                Label("Quit Stracotto", systemImage: "power").font(.system(size: 12.5, weight: .medium))
+                    .frame(maxWidth: .infinity).frame(height: 32).contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .liquidGlass(interactive: true, in: .rect(cornerRadius: 11, style: .continuous))
         }
         .padding(16)
     }
@@ -123,7 +138,8 @@ struct SettingsSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: icon).font(.system(size: 14, weight: .semibold))
+            Label { Text(title) } icon: { Image(systemName: icon).foregroundStyle(.secondary) }
+                .font(.system(size: 15, weight: .semibold))
             VStack(spacing: 14) { content }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -165,14 +181,15 @@ private struct DashboardPage: View {
 
     var body: some View {
         let s = monitor.snapshot
-        SettingsSection(title: s.state.title, icon: "bolt.fill") {
+        SettingsSection(title: "Right Now", icon: "bolt.fill") {
             HStack {
-                Text("Limit: \(charge.target)%").font(.system(size: 13, weight: .semibold))
+                BatteryHero(snapshot: s, limit: charge.limit, toppingUp: charge.isToppingUp, waiting: charge.isTopUpWaiting)
                 Spacer()
+                Text("Limit \(charge.target)%").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
                 Button(charge.isTopUpWaiting ? "Top Up on Plug-In" : charge.isToppingUp ? "Topping Up" : "Top Up") { charge.toggleTopUp() }.buttonStyle(.glass)
-                Button("Start Calibration") {}.buttonStyle(.glass).disabled(true).help("Needs charge control beyond macOS's limit")
             }
-            BatteryBar(percent: s.percent, state: s.state, plugEvents: monitor.plugEvents, height: 30)
+            BatteryBar(percent: s.percent, state: s.state, plugEvents: monitor.plugEvents, height: 30, limit: charge.limit,
+                       toppingUp: charge.isToppingUp, showsPercent: false)
             PowerFlowView(flow: s.flow, state: s.state, adapterWatts: s.adapterWatts, plugEvents: monitor.plugEvents, height: 220)
         }
         SettingsSection(title: "Last 24 Hours", icon: "chart.xyaxis.line") {
@@ -204,9 +221,10 @@ private struct BatteryCarePage: View {
             Picker(selection: $charge.limit) {
                 ForEach(charge.allowedLimits, id: \.self) { Text($0 == 100 ? "Off" : "\($0)%").tag($0) }
             } label: {
-                Label("Charge Limit", systemImage: "slider.horizontal.3").font(.system(size: 13, weight: .semibold))
+                Label("Stop Charging At", systemImage: "slider.horizontal.3").font(.system(size: 13, weight: .semibold))
             }
             .pickerStyle(.segmented)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text("Uses macOS's built-in limit, so it stays in sync with System Settings → Battery → Charging.")
                 .font(.system(size: 11)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             ToggleRow(title: "Allow Charge Limits Below 80%", icon: "battery.25percent", live: false, isOn: $allowBelow80)

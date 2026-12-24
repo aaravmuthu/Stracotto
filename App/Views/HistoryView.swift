@@ -64,12 +64,11 @@ struct HistoryChart: View {
             if metric == .charge {
                 AreaMark(x: .value("Time", mark.date), y: .value(metric.rawValue, mark.value), series: .value("Run", mark.run),
                          stacking: .unstacked) // runs share an x where the charger changes; stacking would spike there
-                    .foregroundStyle(by: .value("Source", Self.source(mark)))
-                    .opacity(0.22)
+                    .foregroundStyle(LinearGradient(colors: [Self.color(mark).opacity(0.42), Self.color(mark).opacity(0.03)], startPoint: .top, endPoint: .bottom))
             }
             LineMark(x: .value("Time", mark.date), y: .value(metric.rawValue, mark.value), series: .value("Run", mark.run))
                 .foregroundStyle(by: .value("Source", Self.source(mark)))
-                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
         }
         .chartForegroundStyleScale(["Plugged In": Theme.charging, "On Battery": Theme.paused])
         .chartXScale(domain: series.start...series.end)
@@ -100,6 +99,7 @@ struct HistoryChart: View {
         }
     }
 
+    private static func color(_ mark: HistorySeries.Mark) -> Color { mark.isPluggedIn ? Theme.charging : Theme.paused }
     private static func source(_ mark: HistorySeries.Mark) -> String { mark.isPluggedIn ? "Plugged In" : "On Battery" }
 
     static func label(_ value: Double, _ metric: HistoryMetric, digits: Int) -> String {
@@ -157,20 +157,20 @@ struct InsightsGrid: View {
         Grid(horizontalSpacing: 8, verticalSpacing: 8) {
             GridRow {
                 SpecCell(icon: "hourglass", title: "A Full Charge Lasts", value: i.fullChargeHours.map(HistoryFormat.hours) ?? "--",
-                         detail: i.fullChargeHours == nil ? "needs 30 min on battery" : "at your usual pace")
+                         detail: i.fullChargeHours == nil ? "needs 30 min on battery" : "at your usual pace", tint: Theme.paused)
                 SpecCell(icon: "bolt.horizontal", title: "Average Draw", value: i.averageWatts.map { $0.formatted(.number.precision(.fractionLength(1))) + " W" } ?? "--",
-                         detail: "while on battery")
+                         detail: "while on battery", tint: Theme.draining)
             }
             GridRow {
                 SpecCell(icon: "battery.100percent", title: "Held Near Full", value: HistoryFormat.hours(i.heldFull / 3600),
-                         detail: "plugged in at 95% or more")
-                SpecCell(icon: "powerplug", title: "Plugged In", value: share.map { "\($0)%" } ?? "--", detail: "of the time it was awake")
+                         detail: "plugged in at 95% or more", tint: Theme.charging)
+                SpecCell(icon: "powerplug", title: "Plugged In", value: share.map { "\($0)%" } ?? "--", detail: "of the time it was awake", tint: Theme.charging)
             }
             GridRow {
                 SpecCell(icon: "thermometer.medium", title: "Average Temperature", value: i.averageTemperature.map(HistoryFormat.temperature) ?? "--",
-                         detail: i.peakTemperature.map { "peak \(HistoryFormat.temperature($0))" })
+                         detail: i.peakTemperature.map { "peak \(HistoryFormat.temperature($0))" }, tint: Theme.display)
                 SpecCell(icon: "moon.zzz", title: "Sleep Drain", value: i.sleepDrainPerHour.map { $0.formatted(.number.precision(.fractionLength(1))) + "% / h" } ?? "--",
-                         detail: "while unplugged")
+                         detail: "while unplugged", tint: Theme.soc)
             }
         }
     }
@@ -187,8 +187,8 @@ struct HealthTrend: View {
     var body: some View {
         if let first = records.first, let last = records.last {
             HStack(spacing: 8) {
-                SpecCell(icon: "heart.fill", title: "Maximum Capacity", value: "\(last.health)%", detail: change(first.health, last.health, "%", since: first))
-                SpecCell(icon: "arrow.triangle.2.circlepath", title: "Cycles", value: "\(last.cycles)", detail: change(first.cycles, last.cycles, "", since: first))
+                SpecCell(icon: "heart.fill", title: "Maximum Capacity", value: "\(last.health)%", detail: change(first.health, last.health, "%", since: first), tint: Theme.charging)
+                SpecCell(icon: "arrow.triangle.2.circlepath", title: "Cycles", value: "\(last.cycles)", detail: change(first.cycles, last.cycles, "", since: first), tint: Theme.soc)
             }
             if records.count > 1 {
                 Chart(records) { r in

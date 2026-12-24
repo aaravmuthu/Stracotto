@@ -4,27 +4,43 @@ enum Theme {
     /// Set by the snapshot renderer; see `liquidGlass`.
     nonisolated(unsafe) static var flatGlass = false
 
-    // Sampled from AlDente's popover: charging green, holding blue, draining orange.
-    static let charging = Color(red: 0.37, green: 0.67, blue: 0.39)
-    static let paused = Color(red: 0.25, green: 0.53, blue: 0.91)
-    static let draining = Color(red: 0.84, green: 0.57, blue: 0.24)
+    /// A colour with its own value for light and dark, following the window it's drawn in.
+    private static func adaptive(light: CGFloat, dark: CGFloat) -> Color {
+        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: dark, alpha: 1) : NSColor(white: light, alpha: 1) })
+    }
+
+    /// Pastels glow on dark but vanish on light, so light mode gets a deeper version of the same hue.
+    private static func pastel(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> Color {
+        Color(nsColor: NSColor(name: nil) {
+            let k: CGFloat = $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 1 : 0.72
+            return NSColor(srgbRed: r * k, green: g * k, blue: b * k, alpha: 1)
+        })
+    }
+
+    static let charging = Color(.sRGB, red: 0.24, green: 0.76, blue: 0.42)
+    static let paused = Color(.sRGB, red: 0.26, green: 0.56, blue: 0.98)
+    static let draining = Color(.sRGB, red: 0.96, green: 0.60, blue: 0.22)
+    static let low = Color(.sRGB, red: 0.95, green: 0.24, blue: 0.24)
     static let bolt = Color(red: 0.98, green: 0.80, blue: 0.27)
-    /// AlDente's text is a soft white, not pure white.
-    static let text = Color(.sRGB, red: 225 / 255, green: 225 / 255, blue: 225 / 255)
-    /// AlDente's flow blue, and the faint warm tone energy has as it leaves the battery.
-    static let flowBlue = Color(.sRGB, red: 0.33, green: 0.55, blue: 0.86)
-    static let batteryWarm = Color(.sRGB, red: 0.80, green: 0.56, blue: 0.40)
-    static let displayAmber = Color(.sRGB, red: 0.86, green: 0.72, blue: 0.55)
-    static let otherMint = Color(.sRGB, red: 0.56, green: 0.82, blue: 0.68)
-    static let soc = Color(.sRGB, red: 0.80, green: 0.70, blue: 1.0)   // light lavender
-    static let gpu = Color(.sRGB, red: 1.0, green: 0.62, blue: 0.74)   // rose
+    /// Soft white on dark, near-black on light.
+    static let text = adaptive(light: 0.13, dark: 0.90)
+    /// Power on its way into the Mac, and the lighter aqua it starts as when it leaves the battery.
+    static let flowBlue = Color(.sRGB, red: 0.30, green: 0.55, blue: 0.96)
+    static let batteryAqua = Color(.sRGB, red: 0.36, green: 0.80, blue: 0.90)
+    static let displayAmber = pastel(0.94, 0.74, 0.46)
+    static let otherMint = pastel(0.46, 0.84, 0.68)
+    static let soc = pastel(0.76, 0.64, 1.0)    // lavender
+    static let gpu = pastel(1.0, 0.56, 0.70)    // rose
     static let display = Color(red: 0.35, green: 0.78, blue: 0.98)
     /// Current AlDente fills a discharging battery in neutral glass-gray, not orange.
     static let discharging = Color(white: 0.62)
 
     /// Slab and backdrop greys sampled from AlDente's popover.
-    static let slab = Color(.sRGB, red: 67 / 255, green: 67 / 255, blue: 67 / 255)       // flat interior, sampled raw
-    static let backdrop = Color(.sRGB, red: 37 / 255, green: 37 / 255, blue: 37 / 255)   // popover background, sampled raw
+    static let slab = adaptive(light: 0.98, dark: 67 / 255)
+    /// A resting battery: silver on dark as on iPhone, graphite on light, and what's legible on top of each.
+    static let resting = adaptive(light: 0.40, dark: 0.86)
+    static let onResting = adaptive(light: 1, dark: 0.25)
+    static let backdrop = adaptive(light: 0.94, dark: 0.115)
     static let chip = Color.primary.opacity(0.07)
     static let track = Color.primary.opacity(0.08)
     static let node = Color.primary.opacity(0.08)
