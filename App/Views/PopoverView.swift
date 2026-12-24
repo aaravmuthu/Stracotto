@@ -255,19 +255,63 @@ struct EnergyAppsList: View {
 /// The battery's vital signs as gauges, then the live electrical numbers in two columns.
 struct SpecsList: View {
     let snapshot: BatterySnapshot
-    @AppStorage(Prefs.showHardwarePercent) private var showHardwarePercent = false
 
     var body: some View {
         let s = snapshot
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                RingTile(icon: "heart.fill", title: "Health", value: s.health.map { "\($0)%" } ?? "--", detail: "\(s.fullChargeCapacity) mAh",
-                         fraction: Double(s.health ?? 0) / 100, color: healthColor)
-                RingTile(icon: "thermometer.medium", title: "Temperature", value: s.temperature.map(Self.temperature) ?? "--", detail: warmth.text,
-                         fraction: ((s.temperature ?? 10) - 10) / 40, color: warmth.color)
-                RingTile(icon: "arrow.triangle.2.circlepath", title: "Cycles", value: "\(s.cycleCount)", detail: "of \(s.designCycleCount)",
-                         fraction: Double(s.cycleCount) / Double(max(s.designCycleCount, 1)), color: Theme.soc)
-            }
+            HStack(spacing: 8) { ForEach(s.vitals) { RingTile(vital: $0) } }
+            SpecsNumbers(snapshot: s).padding(.horizontal, 14).padding(.vertical, 12).glassCard(radius: 18)
+        }
+    }
+
+    static func temperature(_ celsius: Double) -> String {
+        Measurement(value: celsius, unit: UnitTemperature.celsius)
+            .formatted(.measurement(width: .abbreviated, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(1))))
+    }
+    static func shortDuration(_ minutes: Int) -> String { minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m" }
+}
+
+/// Health, temperature and cycles, each with a gauge fraction and a colour that says whether to care.
+struct Vital: Identifiable {
+    let icon: String, title: String, value: String, detail: String
+    let fraction: Double
+    let color: Color
+    var id: String { title }
+}
+
+extension BatterySnapshot {
+    @MainActor var vitals: [Vital] {
+        let healthColor: Color = switch health ?? 100 {
+        case 80...: Theme.charging
+        case 70..<80: Theme.draining
+        default: Theme.low
+        }
+        // Lithium-ion is happiest at room temperature; sustained heat past 35 °C is what wears it.
+        let warmth: (text: String, color: Color) = switch temperature {
+        case nil: ("no reading", .secondary)
+        case .some(..<10): ("cold", Theme.display)
+        case .some(..<35): ("comfortable", Theme.display)
+        case .some(..<40): ("warm", Theme.draining)
+        default: ("hot", Theme.low)
+        }
+        return [
+            Vital(icon: "heart.fill", title: "Health", value: health.map { "\($0)%" } ?? "--", detail: "\(fullChargeCapacity) mAh",
+                  fraction: Double(health ?? 0) / 100, color: healthColor),
+            Vital(icon: "thermometer.medium", title: "Temperature", value: temperature.map(SpecsList.temperature) ?? "--", detail: warmth.text,
+                  fraction: ((temperature ?? 10) - 10) / 40, color: warmth.color),
+            Vital(icon: "arrow.triangle.2.circlepath", title: "Cycles", value: "\(cycleCount)", detail: "of \(designCycleCount)",
+                  fraction: Double(cycleCount) / Double(max(designCycleCount, 1)), color: Theme.soc),
+        ]
+    }
+}
+
+/// The live electrical numbers, in two columns.
+struct SpecsNumbers: View {
+    let snapshot: BatterySnapshot
+    @AppStorage(Prefs.showHardwarePercent) private var showHardwarePercent = false
+
+    var body: some View {
+        let s = snapshot
             Grid(horizontalSpacing: 22, verticalSpacing: 9) {
                 GridRow {
                     reading("System Load", s.flow.systemLoad, "W")
@@ -286,28 +330,6 @@ struct SpecsList: View {
                     }
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .glassCard(radius: 18)
-        }
-    }
-
-    private var healthColor: Color {
-        switch snapshot.health ?? 100 {
-        case 80...: Theme.charging
-        case 70..<80: Theme.draining
-        default: Theme.low
-        }
-    }
-
-    /// Lithium-ion is happiest at room temperature; sustained heat past 35 °C is what wears it.
-    private var warmth: (text: String, color: Color) {
-        switch snapshot.temperature {
-        case nil: ("no reading", Color.secondary)
-        case .some(..<10): ("cold", Theme.display)
-        case .some(..<35): ("comfortable", Theme.display)
-        case .some(..<40): ("warm", Theme.draining)
-        default: ("hot", Theme.low)
-        }
     }
 
     private func reading(_ title: String, _ value: Double, _ unit: String, digits: Int = 2) -> some View {
@@ -324,12 +346,6 @@ struct SpecsList: View {
         .animation(.smooth(duration: 0.5), value: value)
         .accessibilityElement(children: .combine)
     }
-
-    static func temperature(_ celsius: Double) -> String {
-        Measurement(value: celsius, unit: UnitTemperature.celsius)
-            .formatted(.measurement(width: .abbreviated, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(1))))
-    }
-    static func shortDuration(_ minutes: Int) -> String { minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m" }
 }
 
 struct SpecCell: View {

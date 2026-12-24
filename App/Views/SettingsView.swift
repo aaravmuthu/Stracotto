@@ -26,8 +26,7 @@ enum AppearancePrefs {
     static let showBackgroundProcesses = "popover.showBackgroundProcesses"
 }
 
-/// Current AlDente settings layout: Dashboard, Battery Care, Automations, Appearance, General, with the version,
-/// Quit and License at the foot of the sidebar.
+/// The app window: sidebar on the left, one page at a time on the right, over a wash of the page's colour.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
         case dashboard = "Dashboard", history = "History", batteryCare = "Battery Care", automations = "Automations",
@@ -35,11 +34,11 @@ struct SettingsView: View {
         var id: Self { self }
         var icon: String {
             switch self {
-            case .dashboard: "square.grid.2x2"
+            case .dashboard: "square.grid.2x2.fill"
             case .history: "chart.xyaxis.line"
             case .batteryCare: "minus.plus.batteryblock.fill"
-            case .alerts: "bell.badge.fill"
             case .automations: "calendar.badge.clock"
+            case .alerts: "bell.badge.fill"
             case .appearance: "paintbrush.pointed.fill"
             case .general: "gearshape.fill"
             }
@@ -48,156 +47,215 @@ struct SettingsView: View {
             switch self {
             case .dashboard: Theme.paused
             case .history: Theme.charging
-            case .batteryCare: Color(.sRGB, red: 0.10, green: 0.66, blue: 0.62)
+            case .batteryCare: Color(.sRGB, red: 0.10, green: 0.68, blue: 0.64)
             case .automations: Theme.draining
             case .alerts: Theme.low
             case .appearance: Color(.sRGB, red: 0.62, green: 0.42, blue: 0.95)
-            case .general: Color(.sRGB, red: 0.48, green: 0.50, blue: 0.54)
+            case .general: Color(.sRGB, red: 0.50, green: 0.53, blue: 0.58)
             }
         }
+        static let groups: [(title: String, pages: [Page])] = [
+            ("Battery", [.dashboard, .history]), ("Control", [.batteryCare, .automations, .alerts]), ("App", [.appearance, .general]),
+        ]
     }
 
+    @Environment(BatteryMonitor.self) private var monitor
+    @Environment(ChargeController.self) private var charge
     @State private var page: Page
 
     /// `initialPage` only picks where the window opens; the sidebar owns it after that.
-    init(initialPage: Page = .dashboard) { _page = State(initialValue: initialPage) }
+    /// `atBottom` is for previews of what's below the fold.
+    init(initialPage: Page = .dashboard, atBottom: Bool = false) {
+        _page = State(initialValue: initialPage)
+        self.atBottom = atBottom
+    }
+
+    private let atBottom: Bool
+
+    private var wash: Color {
+        page == .dashboard ? Theme.accent(for: monitor.snapshot, toppingUp: charge.isToppingUp && !charge.isTopUpWaiting) : page.color
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(Page.allCases, selection: $page) { p in
-                Label {
-                    Text(p.rawValue).font(.system(size: 13, weight: .medium))
-                } icon: {
-                    // The colour tiles System Settings uses, so pages are found by colour as well as by name.
-                    Image(systemName: p.icon)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 23, height: 23)
-                        .background(p.color.gradient, in: .rect(cornerRadius: 6.5, style: .continuous))
+            List(selection: $page) {
+                ForEach(Page.groups, id: \.title) { group in
+                    Section(group.title) {
+                        ForEach(group.pages) { SidebarLabel(page: $0).tag($0) }
+                    }
                 }
-                .padding(.vertical, 3)
-                .tag(p)
             }
-            .navigationSplitViewColumnWidth(210)
+            .navigationSplitViewColumnWidth(214)
             .safeAreaInset(edge: .bottom) { SidebarFooter() }
         } detail: {
             ScrollView {
-                Group { // no GlassEffectContainer: it composites glass above labels
-                    VStack(alignment: .leading, spacing: 0) {
-                        switch page {
-                        case .dashboard: DashboardPage()
-                        case .history: HistoryPage()
-                        case .batteryCare: BatteryCarePage()
-                        case .alerts: AlertsPage()
-                        case .automations: AutomationsPage()
-                        case .appearance: AppearancePage()
-                        case .general: GeneralPage()
-                        }
+                VStack(alignment: .leading, spacing: 0) {
+                    switch page {
+                    case .dashboard: DashboardPage(openHistory: { page = .history })
+                    case .history: HistoryPage()
+                    case .batteryCare: BatteryCarePage(showLater: atBottom)
+                    case .automations: AutomationsPage()
+                    case .alerts: AlertsPage()
+                    case .appearance: AppearancePage()
+                    case .general: GeneralPage()
                     }
-                    .padding(22)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .environment(\.pageColor, page.color)
+                .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
+                .frame(maxWidth: 900, alignment: .leading)
+                .frame(maxWidth: .infinity)
                 .id(page)
                 .transition(.opacity.combined(with: .offset(y: 8)))
             }
+            .defaultScrollAnchor(atBottom ? .bottom : .top)
             .scrollEdgeEffectStyle(.soft, for: .top)
             .animation(.smooth(duration: 0.3), value: page)
+            .background(alignment: .top) {
+                ZStack(alignment: .top) {
+                    Theme.backdrop
+                    StateGlow(color: wash).frame(height: 420)
+                }
+                .ignoresSafeArea()
+            }
         }
-        .frame(width: 780, height: 580)
+        .foregroundStyle(Theme.text)
+        .frame(minWidth: 860, idealWidth: 980, minHeight: 600, idealHeight: 700)
+    }
+
+    /// One place for the window's chrome, so previews match the real thing.
+    static func window(_ content: some View) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.title = "Stracotto"
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 980, height: 700))
+        return window
     }
 }
 
-/// Version and link, then Quit: a menu bar app has no Dock icon to quit from.
+private struct SidebarLabel: View {
+    let page: SettingsView.Page
+
+    var body: some View {
+        Label {
+            Text(page.rawValue).font(.system(size: 13, weight: .medium))
+        } icon: {
+            // The colour tiles System Settings uses, so pages are found by colour as well as by name.
+            Image(systemName: page.icon)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(page.color.gradient, in: .rect(cornerRadius: 7, style: .continuous))
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// Version and link, with Quit beside them: a menu bar app has no Dock icon to quit from.
 private struct SidebarFooter: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-            AppIconArt().frame(width: 36, height: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Stracotto \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                    .font(.system(size: 12, weight: .semibold))
-                Link("View on GitHub", destination: URL(string: "https://github.com/aaravmuthu/Stracotto")!)
-                    .font(.system(size: 11)).foregroundStyle(Theme.paused)
+        HStack(spacing: 10) {
+            AppIconArt().frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Stracotto").font(.system(size: 13, weight: .semibold))
+                Link("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")",
+                     destination: URL(string: "https://github.com/aaravmuthu/Stracotto")!)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .help("Open Stracotto on GitHub")
             }
-            }
+            Spacer(minLength: 0)
             Button { NSApp.terminate(nil) } label: {
-                Label("Quit Stracotto", systemImage: "power").font(.system(size: 12.5, weight: .medium))
-                    .frame(maxWidth: .infinity).frame(height: 32).contentShape(.rect)
+                Image(systemName: "power").font(.system(size: 12.5, weight: .semibold)).frame(width: 30, height: 30).contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .liquidGlass(interactive: true, in: .rect(cornerRadius: 11, style: .continuous))
+            .liquidGlass(interactive: true, in: .circle)
+            .help("Quit Stracotto")
+            .accessibilityLabel("Quit Stracotto")
         }
-        .padding(16)
-    }
-}
-
-/// Section header + rounded glass card of rows, the unit every settings page is built from.
-struct SettingsSection<Content: View>: View {
-    let title: String, icon: String
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label { Text(title) } icon: { Image(systemName: icon).foregroundStyle(.secondary) }
-                .font(.system(size: 15, weight: .semibold))
-            VStack(spacing: 14) { content }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassCard(radius: 20)
-        }
-        .padding(.bottom, 20)
-    }
-}
-
-struct ToggleRow: View {
-    let title: String, icon: String
-    var help: String? = nil
-    var live = true
-    @Binding var isOn: Bool
-    var body: some View {
-        Toggle(isOn: $isOn.animation(.smooth(duration: 0.3))) {
-            HStack(spacing: 6) {
-                Label(title, systemImage: icon).font(.system(size: 13, weight: .semibold))
-                if let help { Image(systemName: "questionmark.circle").foregroundStyle(.tertiary).help(help) }
-                if !live {
-                    Text("Saved only").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.secondary.opacity(0.15), in: .capsule)
-                        .help("Remembered, but not enforced yet on macOS 27")
-                }
-                Spacer(minLength: 8) // a switch hugs its label otherwise, and the row centres itself
-            }
-        }
-        .toggleStyle(.switch)
+        .padding(14)
     }
 }
 
 // MARK: - Dashboard
 
 private struct DashboardPage: View {
+    let openHistory: () -> Void
     @Environment(BatteryMonitor.self) private var monitor
     @Environment(HistoryStore.self) private var history
     @Environment(ChargeController.self) private var charge
 
     var body: some View {
         let s = monitor.snapshot
-        SettingsSection(title: "Right Now", icon: "bolt.fill") {
-            HStack {
-                BatteryHero(snapshot: s, limit: charge.limit, toppingUp: charge.isToppingUp, waiting: charge.isTopUpWaiting)
-                Spacer()
-                Text("Limit \(charge.target)%").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
-                Button(charge.isTopUpWaiting ? "Top Up on Plug-In" : charge.isToppingUp ? "Topping Up" : "Top Up") { charge.toggleTopUp() }.buttonStyle(.glass)
+        VStack(spacing: 14) {
+            hero(s)
+            Card(title: "Power Flow", trailing: {
+                Text("\(PowerFlowView.watts(s.flow.systemLoad)) in use").font(.system(size: 12.5, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+            }) {
+                PowerFlowView(flow: s.flow, state: s.state, adapterWatts: s.adapterWatts, plugEvents: monitor.plugEvents, height: 190)
             }
-            BatteryBar(percent: s.percent, state: s.state, plugEvents: monitor.plugEvents, height: 30, limit: charge.limit,
-                       toppingUp: charge.isToppingUp, showsPercent: false)
-            PowerFlowView(flow: s.flow, state: s.state, adapterWatts: s.adapterWatts, plugEvents: monitor.plugEvents, height: 220)
+            HStack(alignment: .top, spacing: 14) {
+                Card(title: "Last 24 Hours", trailing: {
+                    Button(action: openHistory) {
+                        HStack(spacing: 3) { Text("History"); Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .bold)) }
+                            .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.paused).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }) {
+                    HistoryChart(series: HistorySeries(points: history.points, metric: .charge, range: .day, now: history.points.last?.date ?? Date()),
+                                 metric: .charge, range: .day)
+                        .frame(height: 176)
+                }
+                Card(title: "Condition") {
+                    VStack(spacing: 0) {
+                        ForEach(s.vitals) { vital in
+                            VitalRow(vital: vital).frame(maxHeight: .infinity)
+                        }
+                    }
+                    .frame(height: 176)
+                }
+                .frame(width: 214)
+            }
+            Card(title: "Live Readings") { SpecsNumbers(snapshot: s) }
         }
-        SettingsSection(title: "Last 24 Hours", icon: "chart.xyaxis.line") {
-            HistoryChart(series: HistorySeries(points: history.points, metric: .charge, range: .day, now: history.points.last?.date ?? Date()),
-                         metric: .charge, range: .day)
-                .frame(height: 160)
+        .padding(.top, 4)
+    }
+
+    private func hero(_ s: BatterySnapshot) -> some View {
+        @Bindable var charge = charge
+        return HStack(spacing: 30) {
+            VStack(alignment: .leading, spacing: 16) {
+                BatteryHero(snapshot: s, limit: charge.limit, toppingUp: charge.isToppingUp, waiting: charge.isTopUpWaiting, size: 68)
+                HStack(spacing: 8) {
+                    Button { charge.toggleTopUp() } label: {
+                        Label(charge.isTopUpWaiting ? "Top Up on Plug-In" : charge.isToppingUp ? "Topping Up" : "Top Up",
+                              systemImage: charge.isToppingUp ? "checkmark" : "bolt.fill")
+                    }
+                    .buttonStyle(PillButtonStyle(color: Theme.charging))
+                    .help("Charge to 100% once, until you unplug. On battery, it waits for the next plug-in.")
+                    Menu {
+                        Picker("Charge Limit", selection: $charge.limit) {
+                            ForEach(charge.allowedLimits.reversed(), id: \.self) { Text($0 == 100 ? "100% (Off)" : "\($0)%").tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Text(charge.limit == 100 ? "No Limit" : "Limit \(charge.limit)%")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(PillButtonStyle())
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+            }
+            .fixedSize()
+            BigBattery(snapshot: s, limit: charge.limit, toppingUp: charge.isToppingUp && !charge.isTopUpWaiting)
+                .frame(maxWidth: 330)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        SettingsSection(title: "Specifications", icon: "info.circle") { SpecsList(snapshot: s) }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
+        .padding(.bottom, 8)
     }
 }
 
@@ -207,68 +265,118 @@ private struct BatteryCarePage: View {
     @Environment(ChargeController.self) private var charge
     @AppStorage(ChargePrefs.automaticDischarge) private var automaticDischarge = false
     @AppStorage(ChargePrefs.allowBelow80) private var allowBelow80 = false
-    @AppStorage(ChargePrefs.stopWhenClosed) private var stopWhenClosed = false
     @AppStorage(ChargePrefs.heatProtection) private var heatProtection = false
     @AppStorage(ChargePrefs.heatMaxTemp) private var heatMaxTemp = 35.0
     @AppStorage(ChargePrefs.sailing) private var sailing = false
     @AppStorage(ChargePrefs.sailingRange) private var sailingRange = 5.0
     @AppStorage(ChargePrefs.disableSleepUntilLimit) private var disableSleep = false
     @AppStorage(ChargePrefs.stopWhenSleeping) private var stopWhenSleeping = false
+    @State private var showLater: Bool
+
+    init(showLater: Bool = false) { _showLater = State(initialValue: showLater) }
 
     var body: some View {
-        @Bindable var charge = charge
-        SettingsSection(title: "Charge Limit", icon: "battery.75percent") {
-            Picker(selection: $charge.limit) {
-                ForEach(charge.allowedLimits, id: \.self) { Text($0 == 100 ? "Off" : "\($0)%").tag($0) }
-            } label: {
-                Label("Stop Charging At", systemImage: "slider.horizontal.3").font(.system(size: 13, weight: .semibold))
+        PageHeader(title: "Battery Care", subtitle: "Batteries wear fastest when they sit full. Stop a little early and yours lasts longer.")
+        Card(title: "Stop Charging At") {
+            HStack(spacing: 10) {
+                ForEach(charge.allowedLimits, id: \.self) { value in
+                    LimitTile(value: value, isSelected: charge.limit == value) {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { charge.limit = value }
+                    }
+                }
             }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text("Uses macOS's built-in limit, so it stays in sync with System Settings → Battery → Charging.")
-                .font(.system(size: 11)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-            ToggleRow(title: "Allow Charge Limits Below 80%", icon: "battery.25percent", live: false, isOn: $allowBelow80)
+            Label("This is macOS's own limit, so it stays on when Stracotto is closed and matches System Settings.", systemImage: "checkmark.shield.fill")
+                .font(.system(size: 11.5)).foregroundStyle(.secondary)
         }
-        SettingsSection(title: "Charge Control", icon: "bolt.circle") {
-            ToggleRow(title: "Automatic Discharge", icon: "bolt.slash",
-                      help: "Drains to the limit whenever the battery is above it, even while plugged in.", live: false, isOn: $automaticDischarge)
-            ToggleRow(title: "Stop Charging when App Closed", icon: "power",
-                      help: "Keeps the limit after quitting. macOS's limit already persists, so this is on in practice.", isOn: .constant(true))
-                .disabled(true)
-            ToggleRow(title: "Heat Protection", icon: "thermometer.sun",
-                      help: "Stops charging when the battery is hotter than Max. Temp. Uses 5-minute windows.", live: false, isOn: $heatProtection)
+        .padding(.bottom, 14)
+        Card {
+            HStack(spacing: 14) {
+                Image(systemName: "bolt.fill").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 42, height: 42).background(Theme.charging.gradient, in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Top Up").font(.system(size: 14, weight: .semibold))
+                    Text("Need a full battery today? Charge to 100% once, then go back to your limit.").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                Button(charge.isTopUpWaiting ? "On Next Plug-In" : charge.isToppingUp ? "Stop" : "Start") { charge.toggleTopUp() }
+                    .buttonStyle(PillButtonStyle(color: charge.isToppingUp ? nil : Theme.charging))
+            }
+        }
+        .padding(.bottom, 24)
+        VStack(alignment: .leading, spacing: 10) {
+            Button { withAnimation(.smooth(duration: 0.3)) { showLater.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).rotationEffect(.degrees(showLater ? 90 : 0))
+                    Text("Not Available Yet").font(.system(size: 14, weight: .semibold))
+                    Text("macOS doesn't let apps control these today").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 4)
+            if showLater { later.transition(.opacity) }
+        }
+    }
+
+    /// Remembered so they can take effect if macOS ever allows them, and kept out of the way until then.
+    private var later: some View {
+        SettingsSection(title: "Your choices are saved, but nothing here takes effect yet") {
+            ToggleRow(title: "Limits Below 80%", icon: "battery.25percent", isOn: $allowBelow80)
+            ToggleRow(title: "Automatic Discharge", icon: "bolt.slash", help: "Drain down to the limit, even while plugged in.", isOn: $automaticDischarge)
+            ToggleRow(title: "Heat Protection", icon: "thermometer.sun", help: "Stop charging when the battery gets too hot.", isOn: $heatProtection)
             if heatProtection {
-                HStack {
-                    Text("Max. Temp.").font(.system(size: 13))
-                    Slider(value: $heatMaxTemp, in: 30...50, step: 1)
-                    Text(Measurement(value: heatMaxTemp, unit: UnitTemperature.celsius)
-                        .formatted(.measurement(width: .abbreviated, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(0)))))
-                        .monospacedDigit().frame(width: 52, alignment: .trailing)
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                SliderRow(title: "Above", value: $heatMaxTemp, range: 30...50, step: 1, label: HistoryFormat.temperature(heatMaxTemp))
             }
-            ToggleRow(title: "Sailing Mode", icon: "sailboat",
-                      help: "Only recharges after dropping this far below the limit.", live: false, isOn: $sailing)
-            if sailing {
-                HStack {
-                    Text("Sailing Range").font(.system(size: 13))
-                    Slider(value: $sailingRange, in: 1...20, step: 1)
-                    Text("\(Int(sailingRange))%").monospacedDigit().frame(width: 52, alignment: .trailing)
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            HStack {
-                Label("Calibration Mode", systemImage: "arrow.triangle.2.circlepath").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Button("Start Calibration") {}.buttonStyle(.glass).disabled(true)
-            }
+            ToggleRow(title: "Sailing Mode", icon: "sailboat", help: "Only recharge after dropping well below the limit.", isOn: $sailing)
+            if sailing { SliderRow(title: "Drop By", value: $sailingRange, range: 1...20, step: 1, label: "\(Int(sailingRange))%") }
+            ToggleRow(title: "Stay Awake Until the Limit", icon: "bed.double", isOn: $disableSleep)
+            ToggleRow(title: "Stop Charging During Sleep", icon: "moon.zzz", isOn: $stopWhenSleeping).disabled(disableSleep)
         }
-        SettingsSection(title: "Sleep Behavior", icon: "moon.circle") {
-            ToggleRow(title: "Disable Sleep until Charge Limit", icon: "bed.double",
-                      help: "Keeps the Mac awake until it reaches the limit, then allows sleep.", live: false, isOn: $disableSleep)
-            ToggleRow(title: "Stop Charging when Sleeping", icon: "moon.zzz",
-                      help: "Pauses charging just before sleep.", live: false, isOn: $stopWhenSleeping)
-                .disabled(disableSleep)
+    }
+}
+
+/// One charge limit, drawn as a small battery filled to it.
+private struct LimitTile: View {
+    let value: Int
+    let isSelected: Bool
+    let select: () -> Void
+    @Environment(\.pageColor) private var color
+
+    var body: some View {
+        Button(action: select) {
+            VStack(spacing: 9) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary.opacity(isSelected ? 0.5 : 0.25), lineWidth: 1.5)
+                    .overlay(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(isSelected ? color.gradient : Color.primary.opacity(0.28).gradient)
+                            .frame(height: 38 * CGFloat(value) / 100).padding(3)
+                    }
+                    .frame(width: 27, height: 44)
+                    .overlay(alignment: .top) { Capsule().fill(.primary.opacity(isSelected ? 0.5 : 0.25)).frame(width: 10, height: 3).offset(y: -4) }
+                    .padding(.top, 4)
+                VStack(spacing: 1) {
+                    Text(value == 100 ? "Off" : "\(value)%").font(.system(size: 16, weight: .semibold, design: .rounded))
+                    Text(caption).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity)
+            .background(isSelected ? color.opacity(0.18) : .primary.opacity(0.05), in: .rect(cornerRadius: 15, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(isSelected ? color : .clear, lineWidth: 2) }
+            .contentShape(.rect(cornerRadius: 15, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(value == 100 ? "No limit" : "\(value) percent, \(caption)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var caption: String {
+        switch value {
+        case ...80: "Longest life"
+        case 81...85: "Gentle"
+        case 86...90: "Balanced"
+        case 91...95: "More range"
+        default: "Fill to 100%"
         }
     }
 }
@@ -286,82 +394,97 @@ private struct AutomationsPage: View {
 
     var body: some View {
         @Bindable var scheduler = scheduler
-        SettingsSection(title: "Schedule", icon: "calendar") {
-            HStack {
-                Text("Tasks").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Menu("Templates") {
-                    ForEach(Scheduler.templates, id: \.name) { t in Button(t.name) { withAnimation(.smooth) { scheduler.add(t.task) } } }
+        HStack(alignment: .top) {
+            PageHeader(title: "Automations", subtitle: "Change your limit or top up on a schedule.")
+            Spacer()
+            Button { withAnimation(.smooth) { adding.toggle() } } label: { Label(adding ? "Cancel" : "New Task", systemImage: adding ? "xmark" : "plus") }
+                .buttonStyle(PillButtonStyle(color: adding ? nil : Theme.draining))
+                .padding(.top, 6)
+        }
+        if adding { editor.padding(.bottom, 20).transition(.opacity.combined(with: .move(edge: .top))) }
+        if scheduler.tasks.isEmpty && !adding {
+            templates.padding(.bottom, 24)
+        } else if !scheduler.tasks.isEmpty {
+            SettingsSection(title: "Schedule") {
+                ForEach($scheduler.tasks) { $task in
+                    SettingRow(title: task.action.title, icon: task.action.icon, detail: Self.when(task)) {
+                        Toggle("Active", isOn: $task.enabled).toggleStyle(.switch).labelsHidden().tint(Theme.charging).help("Active")
+                        Button { withAnimation(.smooth) { scheduler.remove(task) } } label: { Image(systemName: "trash").foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless).help("Delete").accessibilityLabel("Delete \(task.action.title)")
+                    }
                 }
-                .fixedSize()
-                Button { withAnimation(.smooth) { adding.toggle() } } label: { Image(systemName: adding ? "xmark" : "plus") }
-                    .buttonStyle(.glass)
             }
-            if adding {
-                VStack(spacing: 10) {
-                    Picker("Action", selection: $draftAction) {
-                        ForEach(Self.actions, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0) }
-                    }
-                    HStack {
-                        DatePicker("Start Time", selection: $draftDate)
-                        Picker("Repeat", selection: $draftRepeat) { ForEach(Scheduler.Repeat.allCases) { Text($0.rawValue).tag($0) } }
-                            .frame(width: 190)
-                    }
-                    HStack {
+            .animation(.smooth(duration: 0.3), value: scheduler.tasks)
+        }
+        SettingsSection(title: "Options") {
+            ToggleRow(title: "Catch Up on Missed Tasks", icon: "clock.arrow.circlepath", help: "Runs a task late if your Mac was asleep at the time.", isOn: $scheduler.catchUpMissed)
+        }
+        if !scheduler.history.isEmpty {
+            SettingsSection(title: "Recently Run") {
+                ForEach(scheduler.history.prefix(30)) { entry in
+                    HStack(spacing: 10) {
+                        Circle().fill(entry.note == nil ? Theme.charging : Theme.draining).frame(width: 7, height: 7).frame(width: 30)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.title).font(.system(size: 13, weight: .medium))
+                            if let note = entry.note { Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                        }
                         Spacer()
-                        Button("Add Task") {
-                            withAnimation(.smooth) {
-                                scheduler.add(.init(action: draftAction, date: draftDate, repeats: draftRepeat))
-                                adding = false
+                        Text(entry.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Button("Clear List") { withAnimation(.smooth) { scheduler.clearHistory() } }.buttonStyle(PillButtonStyle())
+        }
+    }
+
+    private static func when(_ task: Scheduler.Task) -> String {
+        guard task.action.isSupported else { return "macOS doesn't let apps do this, so it will be skipped" }
+        let next = task.date.formatted(.dateTime.weekday(.wide).hour().minute())
+        return task.repeats == .never ? next : "\(task.repeats.rawValue) · next \(next)"
+    }
+
+    private var editor: some View {
+        Card(title: "New Task") {
+            Picker("Do This", selection: $draftAction) { ForEach(Self.actions, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0) } }
+            HStack(spacing: 16) {
+                DatePicker("Starting", selection: $draftDate)
+                Picker("Repeat", selection: $draftRepeat) { ForEach(Scheduler.Repeat.allCases) { Text($0.rawValue).tag($0) } }.fixedSize()
+                Spacer()
+                Button("Add Task") {
+                    withAnimation(.smooth) {
+                        scheduler.add(.init(action: draftAction, date: draftDate, repeats: draftRepeat))
+                        adding = false
+                    }
+                }
+                .buttonStyle(PillButtonStyle(color: Theme.draining))
+            }
+        }
+    }
+
+    /// With no tasks yet, the page suggests some instead of saying it's empty.
+    private var templates: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Start With One of These").font(.system(size: 14, weight: .semibold)).padding(.leading, 4)
+            HStack(spacing: 12) {
+                ForEach(Scheduler.templates, id: \.name) { t in
+                    Button { withAnimation(.smooth) { scheduler.add(t.task) } } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Image(systemName: t.task.action.icon).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.draining)
+                                Spacer()
+                                Image(systemName: "plus.circle.fill").font(.system(size: 17)).foregroundStyle(.secondary)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t.name).font(.system(size: 14, weight: .semibold))
+                                Text("\(t.task.repeats.rawValue) at \(t.task.date.formatted(date: .omitted, time: .shortened))").font(.system(size: 12)).foregroundStyle(.secondary)
                             }
                         }
-                        .buttonStyle(.glassProminent)
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect(cornerRadius: 20, style: .continuous))
                     }
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            if scheduler.tasks.isEmpty && !adding {
-                Text("No tasks yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 40)
-            }
-            ForEach($scheduler.tasks) { $task in
-                HStack(spacing: 10) {
-                    Image(systemName: task.action.icon).frame(width: 20)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(task.action.title).font(.system(size: 13, weight: .semibold))
-                        Text("\(task.date.formatted(date: .abbreviated, time: .shortened)) · \(task.repeats.rawValue)")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                        if !task.action.isSupported {
-                            Text("macOS doesn't let apps do this, so it will be skipped").font(.system(size: 11)).foregroundStyle(Theme.draining)
-                        }
-                    }
-                    Spacer()
-                    Toggle("Active", isOn: $task.enabled).toggleStyle(.switch).labelsHidden().help("Active")
-                    Button { withAnimation(.smooth) { scheduler.remove(task) } } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless)
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            ToggleRow(title: "Automatically Catch Up on Missed Tasks", icon: "clock.arrow.circlepath", isOn: $scheduler.catchUpMissed)
-        }
-        .animation(.smooth(duration: 0.3), value: scheduler.tasks)
-        SettingsSection(title: "Task History", icon: "clock") {
-            HStack {
-                Spacer()
-                Button("Clear History") { withAnimation(.smooth) { scheduler.clearHistory() } }
-                    .buttonStyle(.glass).disabled(scheduler.history.isEmpty)
-            }
-            if scheduler.history.isEmpty {
-                Text("Nothing has run yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 40)
-            }
-            ForEach(scheduler.history.prefix(30)) { entry in
-                HStack(spacing: 10) {
-                    Circle().fill(entry.note == nil ? Theme.charging : Theme.draining).frame(width: 7, height: 7)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(entry.title).font(.system(size: 12, weight: .semibold))
-                        if let note = entry.note { Text(note).font(.system(size: 11)).foregroundStyle(.secondary) }
-                    }
-                    Spacer()
-                    Text(entry.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .glassCard(radius: 20, interactive: true)
                 }
             }
         }
@@ -381,48 +504,27 @@ private struct AlertsPage: View {
 
     var body: some View {
         @Bindable var alerts = alerts
-        SettingsSection(title: "Alerts", icon: "bell.badge") {
-            ToggleRow(title: "Battery Notifications", icon: "bell", isOn: $alerts.isEnabled)
+        PageHeader(title: "Alerts", subtitle: "A heads-up when your battery needs you, and nothing else.")
+        SettingsSection(title: "Notifications") {
+            ToggleRow(title: "Allow Battery Alerts", icon: "bell.fill", help: alerts.isEnabled ? nil : "Turn this on to choose what you hear about.", isOn: $alerts.isEnabled)
             if alerts.isBlocked {
-                HStack {
-                    Label("macOS is blocking Stracotto's notifications", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.draining)
-                    Spacer()
-                    Button("Open System Settings") { alerts.openSystemSettings() }.buttonStyle(.glass)
+                SettingRow(title: "macOS Is Blocking These", icon: "exclamationmark.triangle.fill", detail: "Allow notifications from Stracotto in System Settings.") {
+                    Button("Open Settings") { alerts.openSystemSettings() }.buttonStyle(PillButtonStyle())
                 }
             }
         }
         .onAppear { alerts.refreshPermission() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in alerts.refreshPermission() }
-        SettingsSection(title: "Notify Me When", icon: "checklist") {
+        SettingsSection(title: "Tell Me When") {
             ToggleRow(title: "Charging Reaches the Limit", icon: "battery.100percent.bolt", isOn: $limitReached)
-            ToggleRow(title: "Battery Is Low", icon: "battery.25percent", isOn: $low)
-            if low { LevelSlider(title: "Below", value: $lowLevel, range: 5...50, step: 5, label: "\(Int(lowLevel))%") }
-            ToggleRow(title: "Battery Is Hot", icon: "thermometer.high", isOn: $hot)
-            if hot { LevelSlider(title: "Above", value: $hotLevel, range: 35...50, step: 1, label: HistoryFormat.temperature(hotLevel)) }
-            ToggleRow(title: "Charger Can't Keep Up", icon: "powerplug",
-                      help: "When the battery keeps draining for 5 minutes while plugged in.", isOn: $weakCharger)
+            ToggleRow(title: "The Battery Is Low", icon: "battery.25percent", isOn: $low)
+            if low { SliderRow(title: "At", value: $lowLevel, range: 5...50, step: 5, label: "\(Int(lowLevel))%") }
+            ToggleRow(title: "The Battery Is Hot", icon: "thermometer.high", isOn: $hot)
+            if hot { SliderRow(title: "Above", value: $hotLevel, range: 35...50, step: 1, label: HistoryFormat.temperature(hotLevel)) }
+            ToggleRow(title: "The Charger Can't Keep Up", icon: "powerplug.fill", help: "When the battery keeps draining for 5 minutes while plugged in.", isOn: $weakCharger)
         }
         .disabled(!alerts.isEnabled)
         .opacity(alerts.isEnabled ? 1 : 0.5)
-    }
-}
-
-private struct LevelSlider: View {
-    let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let step: Double
-    let label: String
-
-    var body: some View {
-        HStack {
-            Text(title).font(.system(size: 13))
-            Slider(value: $value, in: range, step: step) { Text(title) }.labelsHidden()
-            Text(label).monospacedDigit().frame(width: 52, alignment: .trailing)
-        }
-        .padding(.leading, 24)
-        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }
 
@@ -442,90 +544,146 @@ private struct AppearancePage: View {
     @AppStorage(Prefs.showEnergyApps) private var showEnergyApps = true
     @AppStorage(AppearancePrefs.showBackgroundProcesses) private var showBackground = false
     @AppStorage(Prefs.showSpecs) private var showSpecs = true
-    @AppStorage(ChargePrefs.magSafeLED) private var magSafeLED = true
-    @AppStorage(ChargePrefs.magSafeBlink) private var magSafeBlink = false
-    @AppStorage(ChargePrefs.magSafeMode) private var magSafeMode = "system"
 
     var body: some View {
-        SettingsSection(title: "Appearance", icon: "circle.lefthalf.filled") {
-            Picker(selection: $mode) {
-                Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
-            } label: { Label("Appearance", systemImage: "circle.lefthalf.filled").font(.system(size: 13, weight: .semibold)) }
-            .pickerStyle(.segmented)
-            .onChange(of: mode) { _, m in AppearanceMode.apply(m) }
-            ToggleRow(title: "Liquid Glass Surfaces", icon: "drop.halffull",
-                      help: "Real refractive glass that shows the desktop through. Off uses solid dark slabs.", isOn: $liquidGlass)
-            ToggleRow(title: "Reduce Transparency", icon: "square.on.square.dashed",
-                      help: "Uses solid surfaces everywhere.", isOn: $reduceTransparency)
+        PageHeader(title: "Appearance", subtitle: "How Stracotto looks here and in the menu bar.")
+        Card(title: "Theme") {
+            HStack(spacing: 14) {
+                ForEach([("system", "Automatic"), ("light", "Light"), ("dark", "Dark")], id: \.0) { id, name in
+                    ThemeTile(id: id, name: name, isSelected: mode == id) { mode = id }
+                }
+            }
         }
-        SettingsSection(title: "Menubar", icon: "menubar.rectangle") {
-            HStack(spacing: 8) {
-                Label("Replace macOS Battery Icon", systemImage: "menubar.arrow.up.rectangle").font(.system(size: 13, weight: .semibold))
-                Image(systemName: "questionmark.circle").foregroundStyle(.tertiary)
-                    .help("Stracotto sits where macOS's battery icon was. Turn off Battery → Show in Menu Bar in Control Center so only Stracotto's shows.")
-                Spacer()
-                Text(appleIconShown ? "macOS icon still shown" : "Replaced")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(appleIconShown ? Theme.draining : Theme.charging)
-                Button("Open Control Center Settings") { SystemBatteryIcon.openSettings() }.buttonStyle(.glass)
+        .onChange(of: mode) { _, m in AppearanceMode.apply(m) }
+        .padding(.bottom, 24)
+        SettingsSection(title: "Surfaces") {
+            ToggleRow(title: "Liquid Glass", icon: "drop.halffull", help: "Glass that picks up the colours behind it. Off uses solid panels.", isOn: $liquidGlass)
+            ToggleRow(title: "Reduce Transparency", icon: "square.on.square.dashed", help: "Solid panels everywhere.", isOn: $reduceTransparency)
+        }
+        SettingsSection(title: "Menu Bar") {
+            MenuBarSample(style: MenuBarStyle(rawValue: iconStyle) ?? .native)
+            SettingRow(title: "Icon Style", icon: "battery.75percent") {
+                Picker("Icon Style", selection: $iconStyle) { ForEach(MenuBarStyle.allCases) { Text($0.title).tag($0.rawValue) } }.labelsHidden().fixedSize()
+            }
+            SettingRow(title: "Replace the macOS Battery Icon", icon: "menubar.arrow.up.rectangle",
+                       detail: appleIconShown ? "macOS's icon is still showing. Turn it off in Control Center settings." : "Done. Only Stracotto's icon shows.") {
+                if appleIconShown {
+                    Button("Open Settings") { SystemBatteryIcon.openSettings() }.buttonStyle(PillButtonStyle())
+                } else {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(Theme.charging)
+                }
             }
             .onAppear { appleIconShown = SystemBatteryIcon.isShown }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                appleIconShown = SystemBatteryIcon.isShown
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in appleIconShown = SystemBatteryIcon.isShown }
+            VStack(alignment: .leading, spacing: 10) {
+                SettingRow(title: "Show Beside the Icon", icon: "list.bullet") { EmptyView() }
+                FlowLayout(spacing: 8) { ForEach(MenuBarStat.allCases) { statChip($0) } }.padding(.leading, 42)
             }
-            Picker(selection: $iconStyle) {
-                ForEach(MenuBarStyle.allCases) { Text($0.title).tag($0.rawValue) }
-            } label: { Label("Main Icon Style", systemImage: "battery.75percent").font(.system(size: 13, weight: .semibold)) }
-            HStack(spacing: 22) {
-                ForEach(Array([(PowerState.charging, 46), (.paused, 80), (.onBattery, 64), (.onBattery, 14)].enumerated()), id: \.offset) { _, item in
-                    let (state, level) = item
-                    VStack(spacing: 10) {
-                        MenuBarGlyph(style: MenuBarStyle(rawValue: iconStyle) ?? .native, percent: level, state: state, plugEvents: 0)
-                            .scaleEffect(1.6).frame(height: 26)
-                        Text(level < 20 ? "Low" : state.title).font(.system(size: 10)).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
+            ToggleRow(title: "Flame for Power-Hungry Apps", icon: "flame.fill", isOn: $showEnergyAlert)
+            SettingRow(title: "Right-Click", icon: "cursorarrow.click.2") {
+                Picker("Right-Click", selection: $rightClick) { ForEach(RightClickAction.allCases) { Text($0.title).tag($0.rawValue) } }.labelsHidden().fixedSize()
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Label("Battery Specs", systemImage: "list.bullet").font(.system(size: 13, weight: .semibold))
-                FlowLayout(spacing: 8) {
-                    ForEach(MenuBarStat.allCases) { stat in
-                        let on = MenuBarStat.parse(stats).contains(stat)
-                        Button { stats = MenuBarStat.toggle(stat, in: stats) } label: {
-                            Label(stat.title, systemImage: on ? "checkmark.circle.fill" : "plus.circle")
-                                .font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                        }
-                        .buttonStyle(.plain)
-                        .liquidGlass(tint: on ? Theme.paused.opacity(0.5) : nil, interactive: true, in: .capsule)
-                    }
-                }
-            }
-            ToggleRow(title: "Flame When an App Uses a Lot of Energy", icon: "flame", isOn: $showEnergyAlert)
-            Picker(selection: $rightClick) {
-                ForEach(RightClickAction.allCases) { Text($0.title).tag($0.rawValue) }
-            } label: { Label("Menubar Right Click", systemImage: "cursorarrow.click.2").font(.system(size: 13, weight: .semibold)) }
         }
-        SettingsSection(title: "Popover", icon: "macwindow") {
+        SettingsSection(title: "Menu Bar Panel") {
             ToggleRow(title: "Power Flow", icon: "point.3.connected.trianglepath.dotted", isOn: $showPowerFlow)
-            ToggleRow(title: "Power Mode", icon: "leaf", isOn: $showPowerMode)
-            ToggleRow(title: "Apps Using Significant Energy", icon: "flame", isOn: $showEnergyApps)
-            if showEnergyApps {
-                ToggleRow(title: "Include Background Processes", icon: "gearshape.2", isOn: $showBackground)
-                    .padding(.leading, 24)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+            ToggleRow(title: "Power Mode", icon: "leaf.fill", isOn: $showPowerMode)
+            ToggleRow(title: "Power-Hungry Apps", icon: "flame.fill", isOn: $showEnergyApps)
+            if showEnergyApps { ToggleRow(title: "Include Background Processes", icon: "gearshape.2.fill", isOn: $showBackground) }
+            ToggleRow(title: "Battery Details", icon: "info.circle.fill", isOn: $showSpecs)
+        }
+    }
+
+    private func statChip(_ stat: MenuBarStat) -> some View {
+        let on = MenuBarStat.parse(stats).contains(stat)
+        return Button { withAnimation(.smooth(duration: 0.2)) { stats = MenuBarStat.toggle(stat, in: stats) } } label: {
+            Label(stat.title, systemImage: on ? "checkmark" : "plus").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(on ? .white : Theme.text)
+                .padding(.horizontal, 11).frame(height: 27)
+                .background(on ? AnyShapeStyle(SettingsView.Page.appearance.color.gradient) : AnyShapeStyle(.primary.opacity(0.08)), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A miniature of the window in each theme, like System Settings.
+private struct ThemeTile: View {
+    let id: String, name: String
+    let isSelected: Bool
+    let select: () -> Void
+    @Environment(\.pageColor) private var color
+
+    var body: some View {
+        Button(action: select) {
+            VStack(spacing: 9) {
+                ZStack {
+                    if id == "system" {
+                        miniature(dark: false)
+                        miniature(dark: true).mask(alignment: .trailing) { GeometryReader { g in Rectangle().frame(width: g.size.width / 2).offset(x: g.size.width / 2) } }
+                    } else {
+                        miniature(dark: id == "dark")
+                    }
+                }
+                .frame(height: 96)
+                .clipShape(.rect(cornerRadius: 13, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(isSelected ? color : .primary.opacity(0.15), lineWidth: isSelected ? 3 : 1) }
+                Text(name).font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
             }
-            ToggleRow(title: "Specifications", icon: "info.circle", isOn: $showSpecs)
+            .contentShape(.rect)
         }
-        SettingsSection(title: "Other", icon: "ellipsis.circle") {
-            ToggleRow(title: "MagSafe LED: Indicate Charge Limit", icon: "light.beacon.max",
-                      help: "Green at the limit, orange while charging or discharging toward it.", live: false, isOn: $magSafeLED)
-            ToggleRow(title: "Blink Orange during Discharge", icon: "light.beacon.min", live: false, isOn: $magSafeBlink)
-            Picker(selection: $magSafeMode) {
-                Text("System").tag("system"); Text("Always Off").tag("off"); Text("Off During Sleep").tag("sleep")
-            } label: { Label("LED Setting", systemImage: "lightbulb").font(.system(size: 13, weight: .semibold)) }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func miniature(dark: Bool) -> some View {
+        let ink = dark ? Color.white : .black
+        return ZStack(alignment: .topLeading) {
+            Color(white: dark ? 0.13 : 0.95)
+            LinearGradient(colors: [Theme.paused.opacity(0.45), .clear], startPoint: .topLeading, endPoint: .center)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach([Theme.paused, Theme.charging, Theme.draining, Theme.low], id: \.self) { c in
+                        HStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 8, height: 8)
+                            Capsule().fill(ink.opacity(0.25)).frame(width: 22, height: 4)
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(ink.opacity(0.06))
+                VStack(alignment: .leading, spacing: 7) {
+                    Capsule().fill(ink.opacity(0.75)).frame(width: 38, height: 8)
+                    Capsule().fill(ink.opacity(0.10)).frame(height: 11).overlay(alignment: .leading) { Capsule().fill(Theme.charging).frame(width: 58) }
+                    RoundedRectangle(cornerRadius: 6).fill(ink.opacity(0.09))
+                }
+                .padding(10)
+            }
         }
+    }
+}
+
+/// The menu bar icon in each state, on a strip of menu bar.
+private struct MenuBarSample: View {
+    let style: MenuBarStyle
+    private static let states: [(name: String, state: PowerState, level: Int)] = [
+        ("Charging", .charging, 46), ("Holding", .paused, 80), ("On Battery", .onBattery, 64), ("Low", .onBattery, 14),
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Self.states, id: \.name) { item in
+                VStack(spacing: 11) {
+                    MenuBarGlyph(style: style, percent: item.level, state: item.state, plugEvents: 0).scaleEffect(1.7).frame(height: 28)
+                    Text(item.name).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 14)
+        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 14, style: .continuous))
+        .padding(.vertical, 4)
     }
 }
 
@@ -538,42 +696,29 @@ private struct GeneralPage: View {
     @State private var confirmReset = false
 
     var body: some View {
-        SettingsSection(title: "General", icon: "gearshape") {
-            ToggleRow(title: "Launch at Login", icon: "power", isOn: $launchAtLogin)
+        PageHeader(title: "General", subtitle: "Startup, updates and help.")
+        SettingsSection(title: "Startup") {
+            ToggleRow(title: "Open at Login", icon: "power", help: "Keeps history and alerts running.", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, on in LaunchAtLogin.set(on) }
-            if let updater {
-                ToggleRow(title: "Check for Updates Automatically", icon: "arrow.triangle.2.circlepath",
-                          isOn: Binding(get: { updater.automaticChecks }, set: { updater.automaticChecks = $0 }))
-                HStack {
-                    Text("Version \(updater.versionText)").font(.system(size: 12.5)).foregroundStyle(.secondary)
-                    Spacer()
-                    Button { updater.checkForUpdates() } label: {
-                        Text("Check for Updates…").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 16).frame(height: 34)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!updater.canCheck)
-                    .liquidGlass(interactive: true, in: .capsule)
+            SettingRow(title: "Welcome Tour", icon: "sparkles", detail: "Replay the first-launch introduction.") {
+                Button("Show") { showWelcome() }.buttonStyle(PillButtonStyle())
+            }
+        }
+        if let updater {
+            SettingsSection(title: "Updates") {
+                SettingRow(title: "Version \(updater.versionText)", icon: "arrow.down.circle.fill") {
+                    Button("Check for Updates…") { updater.checkForUpdates() }.buttonStyle(PillButtonStyle()).disabled(!updater.canCheck)
                 }
-            }
-            Button { showWelcome() } label: {
-                Label("Show Welcome Again", systemImage: "sparkles").font(.system(size: 13, weight: .semibold))
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16).frame(height: 36)
-            .liquidGlass(interactive: true, in: .capsule)
-        }
-        SettingsSection(title: "Help & Support", icon: "questionmark.circle") {
-            HStack {
-                Text("Source code, issues and release notes").font(.system(size: 13))
-                Spacer()
-                Link("Open on GitHub", destination: URL(string: "https://github.com/aaravmuthu/Stracotto")!).buttonStyle(.glass)
+                ToggleRow(title: "Check Automatically", icon: "arrow.triangle.2.circlepath", help: "Once a day.",
+                          isOn: Binding(get: { updater.automaticChecks }, set: { updater.automaticChecks = $0 }))
             }
         }
-        SettingsSection(title: "Reset", icon: "arrow.counterclockwise") {
-            HStack {
-                Text("Restore every setting to its default. Your charge limit in macOS is left as is.").font(.system(size: 12)).foregroundStyle(.secondary)
-                Spacer()
-                Button("Reset Settings…", role: .destructive) { confirmReset = true }.buttonStyle(.glass)
+        SettingsSection(title: "Help") {
+            SettingRow(title: "Stracotto on GitHub", icon: "questionmark.circle.fill", detail: "Source code, issues and release notes.") {
+                Link("Open", destination: URL(string: "https://github.com/aaravmuthu/Stracotto")!).buttonStyle(PillButtonStyle())
+            }
+            SettingRow(title: "Reset Settings", icon: "arrow.counterclockwise", detail: "Restores every setting. Your macOS charge limit is left as is.") {
+                Button("Reset…", role: .destructive) { confirmReset = true }.buttonStyle(PillButtonStyle())
             }
             .confirmationDialog("Reset all Stracotto settings?", isPresented: $confirmReset) {
                 Button("Reset", role: .destructive) {

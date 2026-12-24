@@ -19,16 +19,17 @@ struct BatteryHero: View {
     let limit: Int
     var toppingUp = false
     var waiting = false
+    var size: CGFloat = 46
 
     var body: some View {
         let s = snapshot, accent = Theme.accent(for: s, toppingUp: toppingUp && !waiting)
         HStack(alignment: .center, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text("\(s.percent)")
-                    .font(.system(size: 46, weight: .semibold, design: .rounded))
+                    .font(.system(size: size, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: Double(s.percent)))
-                Text("%").font(.system(size: 22, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                Text("%").font(.system(size: size * 0.48, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -86,35 +87,30 @@ struct StateGlow: View {
 
 /// A small ring gauge with its reading underneath.
 struct RingTile: View {
-    let icon: String
-    let title: String
-    let value: String
-    let detail: String
-    let fraction: Double
-    let color: Color
+    let vital: Vital
 
     var body: some View {
         VStack(spacing: 7) {
             ZStack {
-                Circle().stroke(color.opacity(0.18), lineWidth: 5)
-                Circle().trim(from: 0, to: min(max(fraction, 0.02), 1))
-                    .stroke(color.gradient, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                Circle().stroke(vital.color.opacity(0.18), lineWidth: 5)
+                Circle().trim(from: 0, to: min(max(vital.fraction, 0.02), 1))
+                    .stroke(vital.color.gradient, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(color)
+                Image(systemName: vital.icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(vital.color)
             }
             .frame(width: 44, height: 44)
             VStack(spacing: 1) {
-                Text(value).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit().contentTransition(.numericText())
-                Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).opacity(0.8)
+                Text(vital.value).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit().contentTransition(.numericText())
+                Text(vital.title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                Text(vital.detail).font(.system(size: 10.5)).foregroundStyle(.secondary).opacity(0.8)
             }
             .lineLimit(1).minimumScaleFactor(0.85)
         }
         .padding(.vertical, 12).padding(.horizontal, 6)
         .frame(maxWidth: .infinity)
         .glassCard(radius: 18)
-        .animation(.smooth(duration: 0.5), value: fraction)
+        .animation(.smooth(duration: 0.5), value: vital.fraction)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(value), \(detail)")
+        .accessibilityLabel("\(vital.title): \(vital.value), \(vital.detail)")
     }
 }

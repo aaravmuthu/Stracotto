@@ -43,10 +43,11 @@ enum Snapshots {
     /// `Stracotto --preview <charging|paused|draining|battery>` opens the popover content in a real window with sample
     /// data. Liquid Glass only renders in a live window, so this is how the glass gets checked.
     /// Add `-light` to any name for light mode.
+    /// Add `-bottom` to a settings page for its lower half.
     @MainActor static func preview(_ requested: String) {
-        let name = requested.replacing("-light", with: "")
+        let dark = requested.replacing("-light", with: ""), name = dark.replacing("-bottom", with: "")
         DispatchQueue.main.async {
-            NSApp.appearance = NSAppearance(named: name == requested ? .darkAqua : .aqua)
+            NSApp.appearance = NSAppearance(named: dark == requested ? .darkAqua : .aqua)
             if name == "flame" {
                 // The menu bar item with the energy alert showing, for measuring its always-on animation.
                 let bar = MenuBarIcon()
@@ -63,9 +64,19 @@ enum Snapshots {
                 previewWindow = window
                 return
             }
+            // The dashboard in another power state, or Automations before anything is scheduled.
+            if name.hasPrefix("dashboard-") || name == "automations-empty" {
+                let state = String(name.dropFirst(10))
+                let window = name == "automations-empty" ? settingsWindow(.automations, tasks: false) : settingsWindow(.dashboard, state: state)
+                window.center()
+                NSApp.setActivationPolicy(.regular)
+                window.makeKeyAndOrderFront(nil)
+                previewWindow = window
+                return
+            }
             // `--preview settings-history` etc.: the dashboard window on one page, with sample data.
             if name.hasPrefix("settings-"), let page = SettingsView.Page.allCases.first(where: { "settings-" + $0.rawValue.lowercased().replacing(" ", with: "-") == name }) {
-                let window = settingsWindow(page)
+                let window = settingsWindow(page, atBottom: dark != name)
                 window.center()
                 NSApp.setActivationPolicy(.regular)
                 window.makeKeyAndOrderFront(nil)
@@ -119,23 +130,18 @@ enum Snapshots {
     }
 
     /// The dashboard with sample data; it never touches the Mac's real limit, schedule or history.
-    @MainActor private static func settingsWindow(_ page: SettingsView.Page) -> NSWindow {
+    @MainActor private static func settingsWindow(_ page: SettingsView.Page, state: String = "battery", tasks: Bool = true, atBottom: Bool = false) -> NSWindow {
         let charge = ChargeController(previewLimit: 80)
         let today = Calendar.current.startOfDay(for: Date())
         let health = (0..<120).map { HealthRecord(day: today.addingTimeInterval(Double($0 - 119) * 86400), health: 92 - $0 / 40, capacity: 3785, cycles: 300 + $0 / 3) }
-        let view = SettingsView(initialPage: page)
-            .environment(BatteryMonitor(fixed: sampleStates().first { $0.0 == "battery" }!.1))
+        let view = SettingsView(initialPage: page, atBottom: atBottom)
+            .environment(BatteryMonitor(fixed: sampleStates().first { $0.0 == state }!.1))
             .environment(EnergyMonitor(fixed: sampleApps))
             .environment(charge)
-            .environment(Scheduler(charge: charge, tasks: Scheduler.templates.map(\.task)))
+            .environment(Scheduler(charge: charge, tasks: tasks ? Scheduler.templates.map(\.task) : []))
             .environment(HistoryStore(fixed: sampleHistory(), health: health))
             .environment(AlertCenter(live: false))
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.title = "Stracotto"
-        window.isReleasedWhenClosed = false
-        return window
+        return SettingsView.window(view)
     }
 
     static let sampleApps = [
