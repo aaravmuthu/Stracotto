@@ -22,7 +22,8 @@ if [[ -n $(git status --porcelain -- App Shared Resources project.yml) ]]; then
 fi
 
 OLD_BUILD=$(sed -n 's/^ *CFBundleVersion: *"\{0,1\}\([0-9]*\)"\{0,1\}.*/\1/p' project.yml)
-(( BUILD > OLD_BUILD )) || { echo "Build $BUILD must be higher than the current $OLD_BUILD, or installed copies won't see an update."; exit 1 }
+# The same build number is fine until that version is actually published.
+(( BUILD > OLD_BUILD )) || { (( BUILD == OLD_BUILD )) && ! gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1 } || { echo "Build $BUILD must be higher than the last release's (project.yml has $OLD_BUILD), or installed copies won't see an update."; exit 1 }
 
 sed -i '' -E "s/(CFBundleShortVersionString: )\"[^\"]*\"/\1\"$VERSION\"/; s/(CFBundleVersion: )\"[^\"]*\"/\1\"$BUILD\"/" project.yml
 xcodegen generate >/dev/null

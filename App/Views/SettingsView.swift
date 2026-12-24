@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 enum ChargePrefs {
@@ -31,13 +30,15 @@ enum AppearancePrefs {
 /// Quit and License at the foot of the sidebar.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case dashboard = "Dashboard", batteryCare = "Battery Care", automations = "Automations",
-             appearance = "Appearance", general = "General"
+        case dashboard = "Dashboard", history = "History", batteryCare = "Battery Care", automations = "Automations",
+             alerts = "Alerts", appearance = "Appearance", general = "General"
         var id: Self { self }
         var icon: String {
             switch self {
             case .dashboard: "square.grid.2x2"
+            case .history: "chart.xyaxis.line"
             case .batteryCare: "minus.plus.batteryblock.fill"
+            case .alerts: "bell.badge.fill"
             case .automations: "calendar.badge.clock"
             case .appearance: "paintbrush.pointed.fill"
             case .general: "gearshape.fill"
@@ -45,7 +46,10 @@ struct SettingsView: View {
         }
     }
 
-    @State private var page = Page.dashboard
+    @State private var page: Page
+
+    /// `initialPage` only picks where the window opens; the sidebar owns it after that.
+    init(initialPage: Page = .dashboard) { _page = State(initialValue: initialPage) }
 
     var body: some View {
         NavigationSplitView {
@@ -60,7 +64,9 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         switch page {
                         case .dashboard: DashboardPage()
+                        case .history: HistoryPage()
                         case .batteryCare: BatteryCarePage()
+                        case .alerts: AlertsPage()
                         case .automations: AutomationsPage()
                         case .appearance: AppearancePage()
                         case .general: GeneralPage()
@@ -143,6 +149,7 @@ struct ToggleRow: View {
                         .background(.secondary.opacity(0.15), in: .capsule)
                         .help("Remembered, but not enforced yet on macOS 27")
                 }
+                Spacer(minLength: 8) // a switch hugs its label otherwise, and the row centres itself
             }
         }
         .toggleStyle(.switch)
@@ -153,6 +160,7 @@ struct ToggleRow: View {
 
 private struct DashboardPage: View {
     @Environment(BatteryMonitor.self) private var monitor
+    @Environment(HistoryStore.self) private var history
     @Environment(ChargeController.self) private var charge
 
     var body: some View {
@@ -161,28 +169,16 @@ private struct DashboardPage: View {
             HStack {
                 Text("Limit: \(charge.target)%").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Button(charge.isToppingUp ? "Topping Up" : "Top Up") { charge.toggleTopUp() }.buttonStyle(.glass)
+                Button(charge.isTopUpWaiting ? "Top Up on Plug-In" : charge.isToppingUp ? "Topping Up" : "Top Up") { charge.toggleTopUp() }.buttonStyle(.glass)
                 Button("Start Calibration") {}.buttonStyle(.glass).disabled(true).help("Needs charge control beyond macOS's limit")
             }
             BatteryBar(percent: s.percent, state: s.state, plugEvents: monitor.plugEvents, height: 30)
             PowerFlowView(flow: s.flow, state: s.state, adapterWatts: s.adapterWatts, plugEvents: monitor.plugEvents, height: 220)
         }
-        SettingsSection(title: "Charge History", icon: "chart.xyaxis.line") {
-            if monitor.history.count < 2 {
-                Text("Collecting data… a point is added every minute while Stracotto runs.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                Chart(monitor.history) { sample in
-                    AreaMark(x: .value("Time", sample.date), y: .value("Charge", sample.percent))
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(Theme.color(for: s.state).opacity(0.25).gradient)
-                    LineMark(x: .value("Time", sample.date), y: .value("Charge", sample.percent))
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(Theme.color(for: s.state))
-                }
-                .chartYScale(domain: 0...100)
-                .frame(height: 140)
-            }
+        SettingsSection(title: "Last 24 Hours", icon: "chart.xyaxis.line") {
+            HistoryChart(series: HistorySeries(points: history.points, metric: .charge, range: .day, now: history.points.last?.date ?? Date()),
+                         metric: .charge, range: .day)
+                .frame(height: 160)
         }
         SettingsSection(title: "Specifications", icon: "info.circle") { SpecsList(snapshot: s) }
     }
@@ -268,7 +264,7 @@ private struct AutomationsPage: View {
     @State private var draftRepeat = Scheduler.Repeat.daily
     @State private var adding = false
 
-    private static let actions: [Scheduler.Action] = [.setLimit(80), .startCalibration, .topUp, .pauseCharging, .dischargeTo(50), .lowPowerOn, .lowPowerOff]
+    private static let actions: [Scheduler.Action] = [.topUp] + [80, 85, 90, 95, 100].map { .setLimit($0) }
 
     var body: some View {
         @Bindable var scheduler = scheduler
@@ -316,6 +312,9 @@ private struct AutomationsPage: View {
                         Text(task.action.title).font(.system(size: 13, weight: .semibold))
                         Text("\(task.date.formatted(date: .abbreviated, time: .shortened)) · \(task.repeats.rawValue)")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
+                        if !task.action.isSupported {
+                            Text("macOS doesn't let apps do this, so it will be skipped").font(.system(size: 11)).foregroundStyle(Theme.draining)
+                        }
                     }
                     Spacer()
                     Toggle("Active", isOn: $task.enabled).toggleStyle(.switch).labelsHidden().help("Active")
@@ -348,6 +347,64 @@ private struct AutomationsPage: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Alerts
+
+private struct AlertsPage: View {
+    @Environment(AlertCenter.self) private var alerts
+    @AppStorage(AlertPrefs.limitReached) private var limitReached = true
+    @AppStorage(AlertPrefs.low) private var low = true
+    @AppStorage(AlertPrefs.lowLevel) private var lowLevel = 20.0
+    @AppStorage(AlertPrefs.hot) private var hot = true
+    @AppStorage(AlertPrefs.hotLevel) private var hotLevel = 40.0
+    @AppStorage(AlertPrefs.weakCharger) private var weakCharger = true
+
+    var body: some View {
+        @Bindable var alerts = alerts
+        SettingsSection(title: "Alerts", icon: "bell.badge") {
+            ToggleRow(title: "Battery Notifications", icon: "bell", isOn: $alerts.isEnabled)
+            if alerts.isBlocked {
+                HStack {
+                    Label("macOS is blocking Stracotto's notifications", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.draining)
+                    Spacer()
+                    Button("Open System Settings") { alerts.openSystemSettings() }.buttonStyle(.glass)
+                }
+            }
+        }
+        .onAppear { alerts.refreshPermission() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in alerts.refreshPermission() }
+        SettingsSection(title: "Notify Me When", icon: "checklist") {
+            ToggleRow(title: "Charging Reaches the Limit", icon: "battery.100percent.bolt", isOn: $limitReached)
+            ToggleRow(title: "Battery Is Low", icon: "battery.25percent", isOn: $low)
+            if low { LevelSlider(title: "Below", value: $lowLevel, range: 5...50, step: 5, label: "\(Int(lowLevel))%") }
+            ToggleRow(title: "Battery Is Hot", icon: "thermometer.high", isOn: $hot)
+            if hot { LevelSlider(title: "Above", value: $hotLevel, range: 35...50, step: 1, label: HistoryFormat.temperature(hotLevel)) }
+            ToggleRow(title: "Charger Can't Keep Up", icon: "powerplug",
+                      help: "When the battery keeps draining for 5 minutes while plugged in.", isOn: $weakCharger)
+        }
+        .disabled(!alerts.isEnabled)
+        .opacity(alerts.isEnabled ? 1 : 0.5)
+    }
+}
+
+private struct LevelSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let label: String
+
+    var body: some View {
+        HStack {
+            Text(title).font(.system(size: 13))
+            Slider(value: $value, in: range, step: step) { Text(title) }.labelsHidden()
+            Text(label).monospacedDigit().frame(width: 52, alignment: .trailing)
+        }
+        .padding(.leading, 24)
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }
 

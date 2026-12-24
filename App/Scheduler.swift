@@ -18,6 +18,13 @@ final class Scheduler {
             case .lowPowerOff: "Disable Low Power Mode"
             }
         }
+        /// macOS only lets a normal app change the charge limit. The rest stay decodable for schedules saved earlier.
+        var isSupported: Bool {
+            switch self {
+            case .setLimit, .topUp: true
+            case .startCalibration, .pauseCharging, .dischargeTo, .lowPowerOn, .lowPowerOff: false
+            }
+        }
         var icon: String {
             switch self {
             case .setLimit: "slider.horizontal.below.rectangle"
@@ -53,7 +60,6 @@ final class Scheduler {
 
     /// Ready-made tasks, like AlDente's templates.
     static let templates: [(name: String, task: Task)] = [
-        ("Monthly Calibration", Task(action: .startCalibration, date: nextDate(hour: 10), repeats: .monthly)),
         ("Full Charge Before Work", Task(action: .topUp, date: nextDate(hour: 6), repeats: .weekdays)),
         ("Back to 80% at Night", Task(action: .setLimit(80), date: nextDate(hour: 22), repeats: .daily)),
     ]
@@ -64,6 +70,14 @@ final class Scheduler {
 
     private let charge: ChargeController
     private var timer: Timer?
+    private var isFixed = false
+
+    /// Fixed tasks for snapshots; never runs or saves them.
+    init(charge: ChargeController, tasks: [Task]) {
+        self.charge = charge
+        isFixed = true
+        self.tasks = tasks
+    }
 
     init(charge: ChargeController) {
         self.charge = charge
@@ -100,18 +114,25 @@ final class Scheduler {
 
     private func perform(_ action: Action) {
         var note: String?
-        switch action {
-        case .setLimit(let v): charge.limit = charge.snapped(v)
-        case .topUp: charge.isToppingUp = true
-        default:
-            if charge.backendStatus != .ready { note = "Skipped: charge control isn't active" }
+        if charge.backendStatus != .ready {
+            note = "Skipped: this Mac doesn't support macOS's charge limit"
+        } else {
+            switch action {
+            case .setLimit(let v): charge.limit = charge.snapped(v)
+            case .topUp: charge.isToppingUp = true
+            case .startCalibration, .pauseCharging, .dischargeTo, .lowPowerOn, .lowPowerOff:
+                note = "Skipped: macOS doesn't let apps do this"
+            }
         }
         history.insert(HistoryEntry(date: Date(), title: action.title, note: note), at: 0)
         history = Array(history.prefix(200))
         UserDefaults.standard.set(try? JSONEncoder().encode(history), forKey: "schedule.history")
     }
 
-    private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(tasks), forKey: "schedule.tasks") }
+    private func save() {
+        guard !isFixed else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(tasks), forKey: "schedule.tasks")
+    }
 
     static func nextDate(hour: Int) -> Date {
         let cal = Calendar.current

@@ -69,7 +69,7 @@ struct PopoverView: View {
                 Spacer()
                 Button { charge.toggleTopUp() } label: {
                     HStack(spacing: 6) {
-                        Text(charge.isToppingUp ? "Topping Up" : "Top Up")
+                        Text(charge.isTopUpWaiting ? "Top Up on Plug-In" : charge.isToppingUp ? "Topping Up" : "Top Up")
                             .contentTransition(.interpolate)
                         Image(systemName: charge.isToppingUp ? "checkmark.circle.fill" : "plus.circle")
                             .font(.system(size: 19, weight: .regular))
@@ -81,7 +81,7 @@ struct PopoverView: View {
                 }
                 .buttonStyle(.plain)
                 .liquidGlass(tint: charge.isToppingUp ? Theme.charging.opacity(0.55) : nil, interactive: true, in: .capsule)
-                .help("Charge to 100% once, until you unplug")
+                .help("Charge to 100% once, until you unplug. On battery, it waits for the next plug-in.")
                 Button { showSettings() } label: {
                     Image(systemName: "square.grid.2x2").font(.system(size: 17)).frame(width: 30, height: 30)
                 }

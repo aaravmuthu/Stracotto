@@ -39,7 +39,7 @@ charge limit, so it keeps working after you quit and stays in sync with System S
 pick from the Limit chip; every step clicks into place with a haptic tick.
 
 Need a full battery for the day? **Top Up** charges to 100 % once (green stripes roll through the bar while it does),
-then goes back to your limit when you unplug.
+then goes back to your limit when you unplug. Tap it on battery and it waits for the next plug-in.
 
 ## Every state, at a glance
 
@@ -67,6 +67,13 @@ The first time you open Stracotto it walks you through the setup in five short p
 (drag the bar or tap a chip), see Power Flow, find Stracotto in the menu bar, and choose whether it opens at login.
 Nothing changes until you tap. Replay it any time from Settings → General.
 
+## Remembers how you use it
+
+**History** keeps a reading a minute for 30 days: charge, power and temperature, coloured by whether you were plugged in,
+with sleep shown as a gap. From that it works out how long a full charge really lasts you, how much you lose while
+asleep, and how long the battery sits near full. Health and cycle count are noted once a day and kept for good, so you
+can watch the battery age. It all stays on your Mac, and you can export it as CSV.
+
 ## Updates itself
 
 Stracotto checks for a new version once a day and offers it in a standard update window; Settings → General has
@@ -78,7 +85,10 @@ maintainer holds, and the app refuses anything that doesn't verify, so a tampere
 - **Apps Using Significant Energy:** per-app watts from the kernel's energy counters, with one-click Quit
 - **Specifications:** maximum capacity (matching System Settings), cycles, temperature, current, voltage, power and
   system load
-- **Schedule:** set limits, Top Up or Low Power Mode on a timetable, with templates, catch-up after sleep and history
+- **Schedule:** set limits or Top Up on a timetable, with templates, catch-up after sleep and history
+- **Alerts:** optional notifications when charging reaches your limit, the battery is low or hot, or the charger can't
+  keep up
+- **Shortcuts and Siri:** Set Charge Limit, Top Up Battery and Get Battery Details, ready for your own automations
 - **Make it yours:** System, Light or Dark; Liquid Glass (the default) or solid surfaces; choose which widgets the popover shows
 - **Light on your Mac:** the popover's animations only run while it's open, and they run on Core Animation's
   compositor rather than in the app, so Stracotto sits at about 0 % CPU whether it's closed, open or showing the
@@ -110,6 +120,9 @@ welcome.
 
 `tools/release.sh <version> <build>` bumps the version, builds, makes the DMG and signs the update feed, then prints
 the `gh release create` command to publish it (it never publishes by itself).
+
+`xcodebuild test -project Stracotto.xcodeproj -scheme Stracotto -derivedDataPath build` runs the logic tests; they never
+launch the app or touch your charge limit.
 
 `tools/make-dmg.sh` builds the drag-to-Applications disk image (`--notarized` drops the right-click hint from its
 background).

@@ -31,8 +31,8 @@ targets:
       properties:
         LSUIElement: true
         CFBundleDisplayName: Stracotto
-        CFBundleShortVersionString: "0.2.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3"
         # Self-updates (Sparkle). Updates are only accepted when signed by the private key matching SUPublicEDKey.
         SUFeedURL: $(STRACOTTO_FEED_URL)
         SUPublicEDKey: gnZQ6sWbm4p3GgXOPaPRpn81J84N1KFMuXxZNRvanj8=
@@ -42,7 +42,32 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.aaravmuthu.stracotto
-        # Where the app looks for updates. The single place to change once the public host is decided.
-        STRACOTTO_FEED_URL: https://github.com/aaravmuthu/Stracotto-releases/releases/latest/download/appcast.xml
+        # Where the app looks for updates: the latest public release of this repo.
+        STRACOTTO_FEED_URL: https://github.com/aaravmuthu/Stracotto/releases/latest/download/appcast.xml
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_APP_SANDBOX: NO
+  StracottoTests:
+    type: bundle.unit-test
+    platform: macOS
+    # Logic only, compiled straight in: no host app, so running tests never launches Stracotto or touches the real limit.
+    sources:
+      - Tests
+      - Shared
+      - App/HistoryStore.swift
+      - App/AlertRules.swift
+      - App/BatteryMonitor.swift
+      - App/PowerSources.swift
+      - App/ChargeController.swift
+      - App/MCLClient.swift
+      - App/Scheduler.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.aaravmuthu.stracotto.tests
+schemes:
+  Stracotto:
+    build:
+      targets:
+        Stracotto: all
+    test:
+      targets: [StracottoTests]

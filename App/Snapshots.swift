@@ -78,6 +78,47 @@ enum Snapshots {
         }
     }
 
+    /// A made-up week: work days on battery, evenings on the charger, nights asleep.
+    static func sampleHistory(now: Date = Date()) -> [HistoryPoint] {
+        var points: [HistoryPoint] = [], level = 80.0, plugged = true
+        let calendar = Calendar.current
+        for minute in stride(from: -7 * 1440, through: 0, by: 1) {
+            let date = now.addingTimeInterval(Double(minute) * 60)
+            let hour = calendar.component(.hour, from: date)
+            if hour < 7 { level = max(level - 0.01, 5); continue }   // asleep: no readings
+            if level < 25 { plugged = true } else if hour == 8 { plugged = false } else if hour >= 20 { plugged = true }
+            level = plugged ? min(level + 0.6, 80) : max(level - 0.13, 5)
+            let wave = sin(Double(minute) / 47) + sin(Double(minute) / 13) * 0.5
+            points.append(HistoryPoint(date: date, percent: Int(level), watts: 9 + wave * 3, temperature: 31 + wave * 1.5 + (plugged ? 2 : 0), isPluggedIn: plugged))
+        }
+        return points
+    }
+
+    /// Settings has AppKit controls, which ImageRenderer can't draw, so it's captured from an offscreen window.
+    @MainActor private static func renderSettings(_ page: SettingsView.Page, to url: URL) {
+        let charge = ChargeController(previewLimit: 80)
+        let today = Calendar.current.startOfDay(for: Date())
+        let health = (0..<120).map { HealthRecord(day: today.addingTimeInterval(Double($0 - 119) * 86400), health: 92 - $0 / 40, capacity: 3785, cycles: 300 + $0 / 3) }
+        let view = SettingsView(initialPage: page)
+            .environment(BatteryMonitor(fixed: sampleStates().first { $0.0 == "battery" }!.1))
+            .environment(EnergyMonitor(fixed: sampleApps))
+            .environment(charge)
+            .environment(Scheduler(charge: charge, tasks: Scheduler.templates.map(\.task)))
+            .environment(HistoryStore(fixed: sampleHistory(), health: health))
+            .environment(AlertCenter(live: false))
+            .background(Theme.backdrop)
+            .environment(\.colorScheme, .dark)
+        let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 780, height: 980), styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
     static let sampleApps = [
         EnergyMonitor.AppEnergy(id: "/Applications/Xcode.app", name: "Xcode", watts: 9.4),
         EnergyMonitor.AppEnergy(id: "/Applications/Google Chrome.app", name: "Google Chrome", watts: 3.1),
@@ -160,6 +201,9 @@ enum Snapshots {
             if let cg = renderer.cgImage {
                 try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("onboarding-\(page).png"))
             }
+        }
+        for page in [SettingsView.Page.dashboard, .history, .automations, .alerts] {
+            renderSettings(page, to: dir.appendingPathComponent("settings-\(page.rawValue.lowercased()).png"))
         }
         // Menu bar item on a dark and a light bar.
         let timerBattery = { var b = battery; b.percent = 42; b.minutesRemaining = 155; return b }()

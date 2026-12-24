@@ -1,3 +1,4 @@
+import AppIntents
 import ServiceManagement
 import SwiftUI
 
@@ -40,18 +41,26 @@ struct StracottoApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var status: StatusController?
     private var updater: Updater?
+    private var history: HistoryStore?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--preview") { return }
         let updater = Updater()
         self.updater = updater
-        let status = StatusController(battery: BatteryMonitor(), energy: EnergyMonitor(), charge: ChargeController(), updater: updater)
+        let battery = BatteryMonitor(), charge = ChargeController(), history = HistoryStore(directory: HistoryStore.defaultDirectory)
+        self.history = history
+        // Shortcuts and Siri act on these same objects.
+        AppDependencyManager.shared.add(dependency: battery)
+        AppDependencyManager.shared.add(dependency: charge)
+        let status = StatusController(battery: battery, energy: EnergyMonitor(), charge: charge, updater: updater, history: history, alerts: AlertCenter())
         self.status = status
         if CommandLine.arguments.contains("--onboarding") || !UserDefaults.standard.bool(forKey: Prefs.onboardingDone) {
             // Let the menu bar item settle first, so the last page can point at it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { status.showWelcome() }
         }
     }
+
+    func applicationWillTerminate(_ notification: Notification) { history?.save() }
 }
 
 /// Owns the status item, its popover, and the settings window.
@@ -66,8 +75,12 @@ final class StatusController: NSObject, NSPopoverDelegate, NSWindowDelegate {
     private let charge: ChargeController
     private let scheduler: Scheduler
     private let updater: Updater
+    private let history: HistoryStore
+    private let alerts: AlertCenter
 
-    init(battery: BatteryMonitor, energy: EnergyMonitor, charge: ChargeController, updater: Updater) {
+    init(battery: BatteryMonitor, energy: EnergyMonitor, charge: ChargeController, updater: Updater, history: HistoryStore, alerts: AlertCenter) {
+        self.history = history
+        self.alerts = alerts
         self.updater = updater
         self.battery = battery
         self.energy = energy
@@ -75,7 +88,12 @@ final class StatusController: NSObject, NSPopoverDelegate, NSWindowDelegate {
         self.scheduler = Scheduler(charge: charge)
         statusItem = SystemBatteryIcon.makeStatusItem()
         super.init()
-        battery.onUpdate = { [weak charge] snapshot in charge?.batteryChanged(snapshot) }
+        battery.onUpdate = { [weak charge] snapshot in
+            // Judge "reached the limit" against the target before unplugging ends a Top Up.
+            alerts.batteryChanged(snapshot, target: charge?.target ?? 100)
+            charge?.batteryChanged(snapshot)
+            history.record(snapshot)
+        }
         battery.chargeTarget = { [weak charge] in charge?.target ?? 100 }
 
         guard let button = statusItem.button else { return }
@@ -228,6 +246,8 @@ final class StatusController: NSObject, NSPopoverDelegate, NSWindowDelegate {
                 .environment(energy)
                 .environment(charge)
                 .environment(scheduler)
+                .environment(history)
+                .environment(alerts)
                 .environment(\.updater, updater)
                 .environment(\.showWelcome, SettingsOpener { [weak self] in self?.showWelcome() })))
             window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]

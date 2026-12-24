@@ -64,7 +64,6 @@ struct PowerFlow: Equatable, Sendable {
 @MainActor @Observable
 final class BatteryMonitor {
     private(set) var snapshot = BatterySnapshot()
-    private(set) var history: [Sample] = []
     /// Counts charger connections since launch; views replay their plug-in animation when it changes.
     private(set) var plugEvents = 0
     /// Called after every refresh; the charge controller listens here.
@@ -74,8 +73,8 @@ final class BatteryMonitor {
     /// Current averaged over ~1 minute (EMA), so time remaining doesn't swing with every momentary spike.
     @ObservationIgnored private var avgCurrent: Double?
 
-    struct Sample: Identifiable, Sendable { let id = UUID(); let date: Date; let percent: Int; let watts: Double }
-
+    /// False until the first reading, so launching while plugged in doesn't count as plugging in.
+    @ObservationIgnored private var hasReading = false
     private var timer: Timer?
     private var isActive = false
     private var runLoopSource: CFRunLoopSource?
@@ -154,18 +153,13 @@ final class BatteryMonitor {
             s.flow.display = min(PowerSources.displayWatts(brightness: brightness), max(load - 0.2, 0.05))
         }
         s.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-        if s.isPluggedIn && !snapshot.isPluggedIn && !history.isEmpty { plugEvents += 1 }
+        if s.isPluggedIn && !snapshot.isPluggedIn && hasReading { plugEvents += 1 }
+        hasReading = true
         // Ease the flow toward the new reading so the diagram glides; jump straight there when power state changes.
         if s.state == snapshot.state { s.flow = snapshot.flow.easing(toward: s.flow, by: 0.7) }
         s.minutesRemaining = estimateMinutes(s) ?? s.minutesRemaining
         snapshot = s
         onUpdate?(s)
-
-        let now = Date()
-        if history.last.map({ now.timeIntervalSince($0.date) >= 60 }) ?? true {
-            history.append(Sample(date: now, percent: s.percent, watts: s.flow.systemLoad))
-            if history.count > 24 * 60 { history.removeFirst(history.count - 24 * 60) }
-        }
     }
 
     // MARK: - IOKit
