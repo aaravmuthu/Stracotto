@@ -12,24 +12,27 @@ struct HistoryPage: View {
     var body: some View {
         let now = store.points.last?.date ?? Date()
         let insights = HistoryInsights(points: store.points, range: range, now: now)
-        SettingsSection(title: "Battery History", icon: "chart.xyaxis.line") {
-            HStack(spacing: 12) {
-                Picker("Show", selection: $metric) { ForEach(HistoryMetric.allCases) { Text($0.rawValue).tag($0) } }
-                Picker("Period", selection: $range) { ForEach(HistoryRange.allCases) { Text($0.rawValue).tag($0) } }
+        PageHeader(title: "History", subtitle: "What your battery has been up to, and how it's ageing.")
+        VStack(spacing: 14) {
+            Card {
+                HStack(spacing: 12) {
+                    Picker("Show", selection: $metric) { ForEach(HistoryMetric.allCases) { Text($0.rawValue).tag($0) } }.fixedSize()
+                    Spacer()
+                    Picker("Period", selection: $range) { ForEach(HistoryRange.allCases) { Text($0.rawValue).tag($0) } }.fixedSize()
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                HistoryChart(series: HistorySeries(points: store.points, metric: metric, range: range, now: now), metric: metric, range: range)
+                    .frame(height: 260)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            HistoryChart(series: HistorySeries(points: store.points, metric: metric, range: range, now: now), metric: metric, range: range)
-                .frame(height: 210)
-        }
-        SettingsSection(title: "How You Use It", icon: "sparkle.magnifyingglass") {
             InsightsGrid(insights: insights)
+            Card(title: "Battery Health") { HealthTrend(records: store.health) }
         }
-        SettingsSection(title: "Battery Health", icon: "stethoscope") { HealthTrend(records: store.health) }
+        .padding(.bottom, 14)
         HStack {
             Text("Kept on this Mac for 30 days; health is kept for good.").font(.system(size: 11)).foregroundStyle(.secondary)
             Spacer()
-            Button("Export CSV…") { exporting = true }.buttonStyle(.glass).disabled(store.points.isEmpty)
+            Button("Export CSV…") { exporting = true }.buttonStyle(PillButtonStyle()).disabled(store.points.isEmpty)
         }
         .fileExporter(isPresented: $exporting, document: exporting ? CSVFile(text: store.exportCSV()) : nil,
                       contentType: .commaSeparatedText, defaultFilename: "Stracotto battery history") { _ in }
@@ -154,19 +157,17 @@ struct InsightsGrid: View {
 
     var body: some View {
         let i = insights
-        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+        Grid(horizontalSpacing: 12, verticalSpacing: 12) {
             GridRow {
                 SpecCell(icon: "hourglass", title: "A Full Charge Lasts", value: i.fullChargeHours.map(HistoryFormat.hours) ?? "--",
                          detail: i.fullChargeHours == nil ? "needs 30 min on battery" : "at your usual pace", tint: Theme.paused)
                 SpecCell(icon: "bolt.horizontal", title: "Average Draw", value: i.averageWatts.map { $0.formatted(.number.precision(.fractionLength(1))) + " W" } ?? "--",
                          detail: "while on battery", tint: Theme.draining)
-            }
-            GridRow {
                 SpecCell(icon: "battery.100percent", title: "Held Near Full", value: HistoryFormat.hours(i.heldFull / 3600),
                          detail: "plugged in at 95% or more", tint: Theme.charging)
-                SpecCell(icon: "powerplug", title: "Plugged In", value: share.map { "\($0)%" } ?? "--", detail: "of the time it was awake", tint: Theme.charging)
             }
             GridRow {
+                SpecCell(icon: "powerplug", title: "Plugged In", value: share.map { "\($0)%" } ?? "--", detail: "of the time it was awake", tint: Theme.charging)
                 SpecCell(icon: "thermometer.medium", title: "Average Temperature", value: i.averageTemperature.map(HistoryFormat.temperature) ?? "--",
                          detail: i.peakTemperature.map { "peak \(HistoryFormat.temperature($0))" }, tint: Theme.display)
                 SpecCell(icon: "moon.zzz", title: "Sleep Drain", value: i.sleepDrainPerHour.map { $0.formatted(.number.precision(.fractionLength(1))) + "% / h" } ?? "--",
@@ -202,7 +203,7 @@ struct HealthTrend: View {
                     AxisGridLine().foregroundStyle(.primary.opacity(0.08))
                     AxisValueLabel { if let n = v.as(Int.self) { Text("\(n)%") } }
                 } }
-                .frame(height: 110)
+                .frame(height: 130)
             }
         } else {
             Text("Stracotto notes your battery's health once a day and charts it here.")

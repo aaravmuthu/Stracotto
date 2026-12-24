@@ -1,8 +1,8 @@
 import AppKit
 // Composes the README pictures from `Stracotto --snapshot <dir>` output.
-//   swift tools/readme-images.swift <snapshot dir> docs/images [screenshot of the History window]
+//   swift tools/readme-images.swift <snapshot dir> docs/images [screenshot of the History page] [screenshot of the Dashboard]
 let args = CommandLine.arguments
-guard args.count >= 3 else { print("usage: readme-images.swift <snapshot dir> <output dir> [history window png]"); exit(1) }
+guard args.count >= 3 else { print("usage: readme-images.swift <snapshot dir> <output dir> [history png] [dashboard png]"); exit(1) }
 
 func load(_ path: String) -> NSBitmapImageRep {
     guard let data = FileManager.default.contents(atPath: path), let rep = NSBitmapImageRep(data: data) else { print("can't read \(path)"); exit(1) }
@@ -78,9 +78,9 @@ canvas("menubar", 2400, 520) {
     var x = (2400 - widths.reduce(0, +) - gap * 4) / 2
     for (image, w) in zip(images, widths) { place(image, in: NSRect(x: x, y: (520 - h) / 2, width: w, height: h), radius: 26); x += w + gap }
 }
-if args.count > 3 {
-    canvas("history", 2400, 1500) {
-        let image = load(args[3]), w: CGFloat = 1700, h = w * CGFloat(image.pixelsHigh) / CGFloat(image.pixelsWide)
-        place(image, in: NSRect(x: (2400 - w) / 2, y: (1500 - h) / 2, width: w, height: h), radius: 58)
+for (name, i) in [("history", 3), ("window", 4)] where args.count > i {
+    canvas(name, 2400, 1500) {
+        let image = load(args[i]), w: CGFloat = 1780, h = w * CGFloat(image.pixelsHigh) / CGFloat(image.pixelsWide)
+        place(image, in: NSRect(x: (2400 - w) / 2, y: (1500 - h) / 2, width: w, height: h), radius: 46)
     }
 }

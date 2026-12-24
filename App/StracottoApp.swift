@@ -241,7 +241,7 @@ final class StatusController: NSObject, NSPopoverDelegate, NSWindowDelegate {
     private func showSettings() {
         popover.performClose(nil)
         if settingsWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()
+            let window = SettingsView.window(SettingsView()
                 .environment(battery)
                 .environment(energy)
                 .environment(charge)
@@ -249,11 +249,7 @@ final class StatusController: NSObject, NSPopoverDelegate, NSWindowDelegate {
                 .environment(history)
                 .environment(alerts)
                 .environment(\.updater, updater)
-                .environment(\.showWelcome, SettingsOpener { [weak self] in self?.showWelcome() })))
-            window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
-            window.titlebarAppearsTransparent = true
-            window.title = "Stracotto"
-            window.isReleasedWhenClosed = false
+                .environment(\.showWelcome, SettingsOpener { [weak self] in self?.showWelcome() }))
             window.delegate = self
             window.center()
             settingsWindow = window

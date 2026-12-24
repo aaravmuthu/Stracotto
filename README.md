@@ -32,6 +32,13 @@ into green while charging.
 Tap any node for the detail behind it: the apps working your CPU, your display's brightness, the charger's negotiated
 voltage, the battery's health.
 
+## A proper home for it all
+
+<p align="center"><img src="docs/images/window.png" alt="The Stracotto window" width="100%"></p>
+
+Open the dashboard for the full picture: your battery drawn large, Power Flow, the last 24 hours and the battery's
+condition on one page, with charge limits, schedules, alerts and appearance a click away.
+
 ## Keep your battery young
 
 Lithium-ion cells age fastest when they sit full. Stracotto holds your Mac at **80, 85, 90 or 95 %** using macOS's own
@@ -127,7 +134,7 @@ the `gh release create` command to publish it (it never publishes by itself).
 `xcodebuild test -project Stracotto.xcodeproj -scheme Stracotto -derivedDataPath build` runs the logic tests; they never
 launch the app or touch your charge limit.
 
-`swift tools/readme-images.swift <snapshot dir> docs/images [history window.png]` rebuilds this page's pictures from
+`swift tools/readme-images.swift <snapshot dir> docs/images [history.png] [dashboard.png]` rebuilds this page's pictures from
 `--snapshot` output.
 
 `tools/make-dmg.sh` builds the drag-to-Applications disk image (`--notarized` drops the right-click hint from its
