@@ -6,7 +6,7 @@ import ObjectiveC
 /// Apple only accepts 80…100 in steps of 5.
 ///
 /// Verified on macOS 27.0.1 (M3 Air, Oct 2026): get/set round-trips, `availableChargeLimits` = [80, 85, 90, 95, 100].
-final class MCLClient: @unchecked Sendable {
+final class MCLClient: ChargeLimiting, @unchecked Sendable {
     static let shared = MCLClient()
     /// Posted by powerd/PowerUI whenever the limit changes, including from System Settings.
     static let changedNotification = "com.apple.powerui.mclstatuschanged"

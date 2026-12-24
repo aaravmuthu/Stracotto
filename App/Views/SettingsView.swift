@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 enum ChargePrefs {
@@ -31,26 +30,53 @@ enum AppearancePrefs {
 /// Quit and License at the foot of the sidebar.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case dashboard = "Dashboard", batteryCare = "Battery Care", automations = "Automations",
-             appearance = "Appearance", general = "General"
+        case dashboard = "Dashboard", history = "History", batteryCare = "Battery Care", automations = "Automations",
+             alerts = "Alerts", appearance = "Appearance", general = "General"
         var id: Self { self }
         var icon: String {
             switch self {
             case .dashboard: "square.grid.2x2"
+            case .history: "chart.xyaxis.line"
             case .batteryCare: "minus.plus.batteryblock.fill"
+            case .alerts: "bell.badge.fill"
             case .automations: "calendar.badge.clock"
             case .appearance: "paintbrush.pointed.fill"
             case .general: "gearshape.fill"
             }
         }
+        var color: Color {
+            switch self {
+            case .dashboard: Theme.paused
+            case .history: Theme.charging
+            case .batteryCare: Color(.sRGB, red: 0.10, green: 0.66, blue: 0.62)
+            case .automations: Theme.draining
+            case .alerts: Theme.low
+            case .appearance: Color(.sRGB, red: 0.62, green: 0.42, blue: 0.95)
+            case .general: Color(.sRGB, red: 0.48, green: 0.50, blue: 0.54)
+            }
+        }
     }
 
-    @State private var page = Page.dashboard
+    @State private var page: Page
+
+    /// `initialPage` only picks where the window opens; the sidebar owns it after that.
+    init(initialPage: Page = .dashboard) { _page = State(initialValue: initialPage) }
 
     var body: some View {
         NavigationSplitView {
             List(Page.allCases, selection: $page) { p in
-                Label(p.rawValue, systemImage: p.icon).tag(p)
+                Label {
+                    Text(p.rawValue).font(.system(size: 13, weight: .medium))
+                } icon: {
+                    // The colour tiles System Settings uses, so pages are found by colour as well as by name.
+                    Image(systemName: p.icon)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 23, height: 23)
+                        .background(p.color.gradient, in: .rect(cornerRadius: 6.5, style: .continuous))
+                }
+                .padding(.vertical, 3)
+                .tag(p)
             }
             .navigationSplitViewColumnWidth(210)
             .safeAreaInset(edge: .bottom) { SidebarFooter() }
@@ -60,7 +86,9 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         switch page {
                         case .dashboard: DashboardPage()
+                        case .history: HistoryPage()
                         case .batteryCare: BatteryCarePage()
+                        case .alerts: AlertsPage()
                         case .automations: AutomationsPage()
                         case .appearance: AppearancePage()
                         case .general: GeneralPage()
@@ -79,7 +107,7 @@ struct SettingsView: View {
     }
 }
 
-/// Version + link, then the round Quit button and License, like AlDente's sidebar foot.
+/// Version and link, then Quit: a menu bar app has no Dock icon to quit from.
 private struct SidebarFooter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -88,23 +116,16 @@ private struct SidebarFooter: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Stracotto \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                     .font(.system(size: 12, weight: .semibold))
-                Text("github.com/aaravmuthu/Stracotto").font(.system(size: 11)).foregroundStyle(Theme.paused)
+                Link("View on GitHub", destination: URL(string: "https://github.com/aaravmuthu/Stracotto")!)
+                    .font(.system(size: 11)).foregroundStyle(Theme.paused)
             }
             }
-            HStack {
-                Button { NSApp.terminate(nil) } label: {
-                    Image(systemName: "power").font(.system(size: 15, weight: .semibold)).frame(width: 38, height: 34)
-                }
-                .buttonStyle(.plain)
-                .liquidGlass(interactive: true, in: .rect(cornerRadius: 12, style: .continuous))
-                .help("Quit Stracotto")
-                Spacer()
-                Text("License")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 84, height: 34)
-                    .liquidGlass(in: .rect(cornerRadius: 12, style: .continuous))
-                    .help("Stracotto is free — every Pro feature is included")
+            Button { NSApp.terminate(nil) } label: {
+                Label("Quit Stracotto", systemImage: "power").font(.system(size: 12.5, weight: .medium))
+                    .frame(maxWidth: .infinity).frame(height: 32).contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .liquidGlass(interactive: true, in: .rect(cornerRadius: 11, style: .continuous))
         }
         .padding(16)
     }
@@ -117,7 +138,8 @@ struct SettingsSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: icon).font(.system(size: 14, weight: .semibold))
+            Label { Text(title) } icon: { Image(systemName: icon).foregroundStyle(.secondary) }
+                .font(.system(size: 15, weight: .semibold))
             VStack(spacing: 14) { content }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -143,6 +165,7 @@ struct ToggleRow: View {
                         .background(.secondary.opacity(0.15), in: .capsule)
                         .help("Remembered, but not enforced yet on macOS 27")
                 }
+                Spacer(minLength: 8) // a switch hugs its label otherwise, and the row centres itself
             }
         }
         .toggleStyle(.switch)
@@ -153,36 +176,26 @@ struct ToggleRow: View {
 
 private struct DashboardPage: View {
     @Environment(BatteryMonitor.self) private var monitor
+    @Environment(HistoryStore.self) private var history
     @Environment(ChargeController.self) private var charge
 
     var body: some View {
         let s = monitor.snapshot
-        SettingsSection(title: s.state.title, icon: "bolt.fill") {
+        SettingsSection(title: "Right Now", icon: "bolt.fill") {
             HStack {
-                Text("Limit: \(charge.target)%").font(.system(size: 13, weight: .semibold))
+                BatteryHero(snapshot: s, limit: charge.limit, toppingUp: charge.isToppingUp, waiting: charge.isTopUpWaiting)
                 Spacer()
-                Button(charge.isToppingUp ? "Topping Up" : "Top Up") { charge.toggleTopUp() }.buttonStyle(.glass)
-                Button("Start Calibration") {}.buttonStyle(.glass).disabled(true).help("Needs charge control beyond macOS's limit")
+                Text("Limit \(charge.target)%").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
+                Button(charge.isTopUpWaiting ? "Top Up on Plug-In" : charge.isToppingUp ? "Topping Up" : "Top Up") { charge.toggleTopUp() }.buttonStyle(.glass)
             }
-            BatteryBar(percent: s.percent, state: s.state, plugEvents: monitor.plugEvents, height: 30)
+            BatteryBar(percent: s.percent, state: s.state, plugEvents: monitor.plugEvents, height: 30, limit: charge.limit,
+                       toppingUp: charge.isToppingUp, showsPercent: false)
             PowerFlowView(flow: s.flow, state: s.state, adapterWatts: s.adapterWatts, plugEvents: monitor.plugEvents, height: 220)
         }
-        SettingsSection(title: "Charge History", icon: "chart.xyaxis.line") {
-            if monitor.history.count < 2 {
-                Text("Collecting data… a point is added every minute while Stracotto runs.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                Chart(monitor.history) { sample in
-                    AreaMark(x: .value("Time", sample.date), y: .value("Charge", sample.percent))
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(Theme.color(for: s.state).opacity(0.25).gradient)
-                    LineMark(x: .value("Time", sample.date), y: .value("Charge", sample.percent))
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(Theme.color(for: s.state))
-                }
-                .chartYScale(domain: 0...100)
-                .frame(height: 140)
-            }
+        SettingsSection(title: "Last 24 Hours", icon: "chart.xyaxis.line") {
+            HistoryChart(series: HistorySeries(points: history.points, metric: .charge, range: .day, now: history.points.last?.date ?? Date()),
+                         metric: .charge, range: .day)
+                .frame(height: 160)
         }
         SettingsSection(title: "Specifications", icon: "info.circle") { SpecsList(snapshot: s) }
     }
@@ -208,9 +221,10 @@ private struct BatteryCarePage: View {
             Picker(selection: $charge.limit) {
                 ForEach(charge.allowedLimits, id: \.self) { Text($0 == 100 ? "Off" : "\($0)%").tag($0) }
             } label: {
-                Label("Charge Limit", systemImage: "slider.horizontal.3").font(.system(size: 13, weight: .semibold))
+                Label("Stop Charging At", systemImage: "slider.horizontal.3").font(.system(size: 13, weight: .semibold))
             }
             .pickerStyle(.segmented)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text("Uses macOS's built-in limit, so it stays in sync with System Settings → Battery → Charging.")
                 .font(.system(size: 11)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             ToggleRow(title: "Allow Charge Limits Below 80%", icon: "battery.25percent", live: false, isOn: $allowBelow80)
@@ -268,7 +282,7 @@ private struct AutomationsPage: View {
     @State private var draftRepeat = Scheduler.Repeat.daily
     @State private var adding = false
 
-    private static let actions: [Scheduler.Action] = [.setLimit(80), .startCalibration, .topUp, .pauseCharging, .dischargeTo(50), .lowPowerOn, .lowPowerOff]
+    private static let actions: [Scheduler.Action] = [.topUp] + [80, 85, 90, 95, 100].map { .setLimit($0) }
 
     var body: some View {
         @Bindable var scheduler = scheduler
@@ -316,6 +330,9 @@ private struct AutomationsPage: View {
                         Text(task.action.title).font(.system(size: 13, weight: .semibold))
                         Text("\(task.date.formatted(date: .abbreviated, time: .shortened)) · \(task.repeats.rawValue)")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
+                        if !task.action.isSupported {
+                            Text("macOS doesn't let apps do this, so it will be skipped").font(.system(size: 11)).foregroundStyle(Theme.draining)
+                        }
                     }
                     Spacer()
                     Toggle("Active", isOn: $task.enabled).toggleStyle(.switch).labelsHidden().help("Active")
@@ -348,6 +365,64 @@ private struct AutomationsPage: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Alerts
+
+private struct AlertsPage: View {
+    @Environment(AlertCenter.self) private var alerts
+    @AppStorage(AlertPrefs.limitReached) private var limitReached = true
+    @AppStorage(AlertPrefs.low) private var low = true
+    @AppStorage(AlertPrefs.lowLevel) private var lowLevel = 20.0
+    @AppStorage(AlertPrefs.hot) private var hot = true
+    @AppStorage(AlertPrefs.hotLevel) private var hotLevel = 40.0
+    @AppStorage(AlertPrefs.weakCharger) private var weakCharger = true
+
+    var body: some View {
+        @Bindable var alerts = alerts
+        SettingsSection(title: "Alerts", icon: "bell.badge") {
+            ToggleRow(title: "Battery Notifications", icon: "bell", isOn: $alerts.isEnabled)
+            if alerts.isBlocked {
+                HStack {
+                    Label("macOS is blocking Stracotto's notifications", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.draining)
+                    Spacer()
+                    Button("Open System Settings") { alerts.openSystemSettings() }.buttonStyle(.glass)
+                }
+            }
+        }
+        .onAppear { alerts.refreshPermission() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in alerts.refreshPermission() }
+        SettingsSection(title: "Notify Me When", icon: "checklist") {
+            ToggleRow(title: "Charging Reaches the Limit", icon: "battery.100percent.bolt", isOn: $limitReached)
+            ToggleRow(title: "Battery Is Low", icon: "battery.25percent", isOn: $low)
+            if low { LevelSlider(title: "Below", value: $lowLevel, range: 5...50, step: 5, label: "\(Int(lowLevel))%") }
+            ToggleRow(title: "Battery Is Hot", icon: "thermometer.high", isOn: $hot)
+            if hot { LevelSlider(title: "Above", value: $hotLevel, range: 35...50, step: 1, label: HistoryFormat.temperature(hotLevel)) }
+            ToggleRow(title: "Charger Can't Keep Up", icon: "powerplug",
+                      help: "When the battery keeps draining for 5 minutes while plugged in.", isOn: $weakCharger)
+        }
+        .disabled(!alerts.isEnabled)
+        .opacity(alerts.isEnabled ? 1 : 0.5)
+    }
+}
+
+private struct LevelSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let label: String
+
+    var body: some View {
+        HStack {
+            Text(title).font(.system(size: 13))
+            Slider(value: $value, in: range, step: step) { Text(title) }.labelsHidden()
+            Text(label).monospacedDigit().frame(width: 52, alignment: .trailing)
+        }
+        .padding(.leading, 24)
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }
 
@@ -459,12 +534,27 @@ private struct AppearancePage: View {
 private struct GeneralPage: View {
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @Environment(\.showWelcome) private var showWelcome
+    @Environment(\.updater) private var updater
     @State private var confirmReset = false
 
     var body: some View {
         SettingsSection(title: "General", icon: "gearshape") {
             ToggleRow(title: "Launch at Login", icon: "power", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, on in LaunchAtLogin.set(on) }
+            if let updater {
+                ToggleRow(title: "Check for Updates Automatically", icon: "arrow.triangle.2.circlepath",
+                          isOn: Binding(get: { updater.automaticChecks }, set: { updater.automaticChecks = $0 }))
+                HStack {
+                    Text("Version \(updater.versionText)").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { updater.checkForUpdates() } label: {
+                        Text("Check for Updates…").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 16).frame(height: 34)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!updater.canCheck)
+                    .liquidGlass(interactive: true, in: .capsule)
+                }
+            }
             Button { showWelcome() } label: {
                 Label("Show Welcome Again", systemImage: "sparkles").font(.system(size: 13, weight: .semibold))
             }

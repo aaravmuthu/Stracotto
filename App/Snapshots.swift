@@ -42,8 +42,11 @@ enum Snapshots {
 
     /// `Stracotto --preview <charging|paused|draining|battery>` opens the popover content in a real window with sample
     /// data. Liquid Glass only renders in a live window, so this is how the glass gets checked.
-    @MainActor static func preview(_ name: String) {
+    /// Add `-light` to any name for light mode.
+    @MainActor static func preview(_ requested: String) {
+        let name = requested.replacing("-light", with: "")
         DispatchQueue.main.async {
+            NSApp.appearance = NSAppearance(named: name == requested ? .darkAqua : .aqua)
             if name == "flame" {
                 // The menu bar item with the energy alert showing, for measuring its always-on animation.
                 let bar = MenuBarIcon()
@@ -60,10 +63,31 @@ enum Snapshots {
                 previewWindow = window
                 return
             }
+            // `--preview settings-history` etc.: the dashboard window on one page, with sample data.
+            if name.hasPrefix("settings-"), let page = SettingsView.Page.allCases.first(where: { "settings-" + $0.rawValue.lowercased().replacing(" ", with: "-") == name }) {
+                let window = settingsWindow(page)
+                window.center()
+                NSApp.setActivationPolicy(.regular)
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate()
+                previewWindow = window
+                return
+            }
+            if name.hasPrefix("welcome-"), let page = Int(name.dropFirst(8)) {
+                let window = NSWindow(contentViewController: NSHostingController(rootView: OnboardingView(initialPage: page, settled: true)
+                    .environment(BatteryMonitor(fixed: sampleStates().first { $0.0 == "paused" }!.1))
+                    .environment(ChargeController(previewLimit: 80))))
+                window.isReleasedWhenClosed = false
+                window.center()
+                NSApp.setActivationPolicy(.regular)
+                window.makeKeyAndOrderFront(nil)
+                previewWindow = window
+                return
+            }
             let samples = sampleStates()
             guard let snap = samples.first(where: { $0.0 == name })?.1 else { return }
             let view = PopoverView()
-                .padding(.vertical, 6)
+                .background(Theme.backdrop)
                 .environment(BatteryMonitor(fixed: snap))
                 .environment(EnergyMonitor(fixed: name == "draining" ? sampleApps : []))
                 .environment(ChargeController(previewLimit: 95))
@@ -76,6 +100,42 @@ enum Snapshots {
             NSApp.activate()
             previewWindow = window
         }
+    }
+
+    /// A made-up week: work days on battery, evenings on the charger, nights asleep.
+    static func sampleHistory(now: Date = Date()) -> [HistoryPoint] {
+        var points: [HistoryPoint] = [], level = 80.0, plugged = true
+        let calendar = Calendar.current
+        for minute in stride(from: -7 * 1440, through: 0, by: 1) {
+            let date = now.addingTimeInterval(Double(minute) * 60)
+            let hour = calendar.component(.hour, from: date)
+            if hour < 7 { level = max(level - 0.01, 5); continue }   // asleep: no readings
+            if level < 25 { plugged = true } else if hour == 8 { plugged = false } else if hour >= 20 { plugged = true }
+            level = plugged ? min(level + 0.6, 80) : max(level - 0.13, 5)
+            let wave = sin(Double(minute) / 47) + sin(Double(minute) / 13) * 0.5
+            points.append(HistoryPoint(date: date, percent: Int(level), watts: 9 + wave * 3, temperature: 31 + wave * 1.5 + (plugged ? 2 : 0), isPluggedIn: plugged))
+        }
+        return points
+    }
+
+    /// The dashboard with sample data; it never touches the Mac's real limit, schedule or history.
+    @MainActor private static func settingsWindow(_ page: SettingsView.Page) -> NSWindow {
+        let charge = ChargeController(previewLimit: 80)
+        let today = Calendar.current.startOfDay(for: Date())
+        let health = (0..<120).map { HealthRecord(day: today.addingTimeInterval(Double($0 - 119) * 86400), health: 92 - $0 / 40, capacity: 3785, cycles: 300 + $0 / 3) }
+        let view = SettingsView(initialPage: page)
+            .environment(BatteryMonitor(fixed: sampleStates().first { $0.0 == "battery" }!.1))
+            .environment(EnergyMonitor(fixed: sampleApps))
+            .environment(charge)
+            .environment(Scheduler(charge: charge, tasks: Scheduler.templates.map(\.task)))
+            .environment(HistoryStore(fixed: sampleHistory(), health: health))
+            .environment(AlertCenter(live: false))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.title = "Stracotto"
+        window.isReleasedWhenClosed = false
+        return window
     }
 
     static let sampleApps = [

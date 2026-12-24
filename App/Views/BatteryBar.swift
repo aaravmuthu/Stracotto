@@ -14,6 +14,8 @@ struct BatteryBar: View {
     var limit: Int? = nil
     var sailingFloor: Int? = nil
     var toppingUp = false
+    /// Off where a `BatteryHero` already shows the number.
+    var showsPercent = true
     /// Makes the limit marker a draggable handle; it snaps to these values (macOS's limit takes 80…100 in 5s).
     var allowedLimits: [Int] = []
     var onLimitChange: ((Int) -> Void)? = nil
@@ -25,13 +27,17 @@ struct BatteryBar: View {
     @State private var bounce: CGFloat = 1
     @State private var glow: CGFloat = 0
 
+    /// On battery the glyph is only a dash; beside a hero that already says "On Battery" it's noise.
+    private var showsGlyph: Bool { showsPercent || toppingUp || state != .onBattery }
+
     private var fillColor: Color {
         if toppingUp { return Theme.charging }
         switch state {
         case .charging: return Theme.charging
         case .paused: return Theme.paused
-        case .onBattery where percent <= 20: return Color(.sRGB, red: 0.92, green: 0.05, blue: 0.10)  // AlDente's low red
-        case .pluggedDraining, .onBattery: return Theme.slab   // same grey as the track; only the outline sets it apart
+        case .onBattery where percent <= 20: return Theme.low
+        case .pluggedDraining: return Theme.draining
+        case .onBattery: return Theme.resting
         }
     }
 
@@ -40,6 +46,7 @@ struct BatteryBar: View {
             let width = proxy.size.width
             let fill = max(width * CGFloat(percent) / 100, height * 1.6)
             let labelInside = width - fill < 58
+            let onSilver = state == .onBattery && percent > 20 && !toppingUp
             let marker = toppingUp ? 100 : (dragLimit ?? limit)
 
             ZStack(alignment: .leading) {
@@ -62,38 +69,49 @@ struct BatteryBar: View {
                         LinearGradient(colors: [.clear, Theme.charging.mix(with: .white, by: 0.45).opacity(0.85), .clear],
                                        startPoint: .leading, endPoint: .trailing)
                             .frame(width: p.size.width * 0.45)
+                            .opacity(glow)
                             .offset(x: sweep * p.size.width)
                     }
                     .blendMode(.plusLighter)
                     StatusGlyph(state: toppingUp ? .charging : state, size: height * 0.52)
-                        .foregroundStyle(Theme.text)
-                        .opacity(fill > height * 2.2 ? 1 : 0)
+                        .foregroundStyle(onSilver ? Theme.onResting : .white)
+                        .opacity(fill > height * 2.2 && showsGlyph ? 1 : 0)
                 }
                 .frame(width: fill, height: height)
-                .clipShape(.capsule(style: .continuous))
-                .liquidGlass(tint: fillColor == Theme.slab ? nil : fillColor, in: Capsule(style: .continuous))
-                .overlay {
-                    // Low battery is a solid red pill like AlDente's, not a tinted slab.
-                    if state == .onBattery && percent <= 20 { Capsule(style: .continuous).fill(fillColor.gradient) }
+                .background {
+                    // Painted, not tinted glass: glass drains to grey whenever the window isn't focused, and this
+                    // colour is the message.
+                    LinearGradient(colors: [fillColor.mix(with: .black, by: 0.16), fillColor, fillColor.mix(with: .white, by: 0.14)],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .overlay {
+                            LinearGradient(stops: [.init(color: .white.opacity(0.34), location: 0), .init(color: .white.opacity(0.04), location: 0.5),
+                                                   .init(color: .black.opacity(0.10), location: 1)], startPoint: .top, endPoint: .bottom)
+                        }
                 }
+                .clipShape(.capsule(style: .continuous))
+                .overlay { Capsule(style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.75) }
+                .shadow(color: fillColor.opacity(onSilver ? 0 : 0.45), radius: 7)
                 .shadow(color: Theme.charging.opacity(0.9 * glow), radius: 14 * glow)
                 .shadow(color: Theme.bolt.opacity(0.5 * glow), radius: 4 * glow)
                 .scaleEffect(y: bounce)
 
                 // Fill too short for the glyph: AlDente centres it in the whole bar instead.
-                if fill <= height * 2.2 {
+                if fill <= height * 2.2, showsGlyph {
                     StatusGlyph(state: toppingUp ? .charging : state, size: height * 0.52)
                         .foregroundStyle(Theme.text)
                         .frame(width: width)
                         .transition(.opacity)
                 }
 
-                Text("\(percent)%")
-                    .font(.system(size: 14, weight: .semibold))
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: Double(percent)))
-                    .fixedSize()
-                    .offset(x: labelInside ? fill - 50 : fill + 11)
+                if showsPercent {
+                    Text("\(percent)%")
+                        .font(.system(size: 14, weight: .semibold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(percent)))
+                        .foregroundStyle(labelInside ? (onSilver ? Theme.onResting : .white) : Theme.text)
+                        .fixedSize()
+                        .offset(x: labelInside ? fill - 50 : fill + 11)
+                }
 
                 if let sailingFloor, !toppingUp {
                     Path { p in
@@ -101,12 +119,13 @@ struct BatteryBar: View {
                         p.move(to: CGPoint(x: x, y: 3)); p.addLine(to: CGPoint(x: x, y: height - 3))
                     }
                     .stroke(.white.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [2.5, 3.5]))
+                    .frame(height: height)   // the marker makes the stack taller than the bar; stay centred on the bar
                     .transition(.opacity)
                 }
 
                 if let marker {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(toppingUp ? Theme.charging.mix(with: .white, by: 0.35) : Color.white.opacity(0.62))
+                        .fill(toppingUp ? Theme.charging.mix(with: .white, by: 0.35) : Theme.text.opacity(0.85))
                         .frame(width: dragging ? 8 : 6, height: height + (dragging ? 15 : 11))
                         .shadow(color: toppingUp ? Theme.charging.opacity(0.9) : .black.opacity(0.3), radius: toppingUp ? 6 : 2, y: toppingUp ? 0 : 1)
                         .offset(x: min(max(width * CGFloat(marker) / 100 - 3, 0), width - 6))
